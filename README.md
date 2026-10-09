@@ -76,7 +76,9 @@ folder after `source slurm/site.sh`.
    down to four training signers and tested on unseen signers. Methods are developed there,
    because with five signers every choice tuned on the target data is tuned on its test
    signers. `scripts/autsl_manifest.py` prepares it; its docstring gives the expected layout
-   under `external/`.
+   under `external/`. `scripts/run_autsl_standard.py` scores a finished configuration on
+   AUTSL's standard protocol (all classes, official split), whose test signers the
+   simulation never loads.
 6. `scripts/pretrain_pose.py` pretrains a keypoint encoder on other sign-language datasets
    (prepared by `scripts/wlasl_manifest.py` and `scripts/aslcitizen_manifest.py`). It prints
    the name of the encoder file it saved; put that name into `init_from` of a fine-tuning
