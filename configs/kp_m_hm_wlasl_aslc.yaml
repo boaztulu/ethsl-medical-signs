@@ -1,0 +1,13 @@
+# Larger keypoint transformer (width 256, 6 layers; mirroring, head motion only), started from the encoder pretrained on WLASL plus ASL Citizen; pretrained layers learn at 0.3 times the head rate.
+name: kp_m_hm_wlasl_aslc
+model: pose_transformer
+model_args: {dim: 256, depth: 6, heads: 8, dropout: 0.2, frames: 32}
+builder: kp_tokens
+builder_args: {t: 32, flip: 0.5, head_motion_only: true}
+source: rtmw
+init_from: external/pretrained/pretrain_wlasl_aslc_kp_m_hm-f709475446.pt
+encoder_lr_scale: 0.3
+lr: 1.0e-3
+weight_decay: 0.05
+batch_size: 32
+max_epochs: 100

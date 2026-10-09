@@ -1,0 +1,12 @@
+# kp_transformer_rtmw with a larger encoder (width 256, 6 layers, 8 heads): does more capacity
+# help or hurt when only four signers are available for training?
+name: kp_transformer_rtmw_m
+model: pose_transformer
+model_args: {dim: 256, depth: 6, heads: 8, dropout: 0.2, frames: 32}
+builder: kp_tokens
+builder_args: {t: 32}
+source: rtmw
+lr: 1.0e-3
+weight_decay: 0.05
+batch_size: 32
+max_epochs: 100

@@ -1,0 +1,21 @@
+# This repository holds code only, so everything is ignored unless listed here.
+# Data, features, results, model weights and local settings can therefore not be staged
+# by accident; scripts/check_repo.py checks the same thing again before every commit.
+*
+!*/
+!.gitignore
+!README.md
+!LICENSE
+!conftest.py
+!configs/*.yaml
+!ethsl/*.py
+!scripts/*.py
+!tests/*.py
+!slurm/*.sbatch
+!slurm/site.example.sh
+!env/create_envs.sh
+!env/requirements-*.txt
+!hooks/pre-commit
+!.github/
+!.github/workflows/
+!.github/workflows/*.yml

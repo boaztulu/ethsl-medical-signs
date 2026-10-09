@@ -1,0 +1,3 @@
+# Landmark-extraction environment: the legacy Holistic solution (mp.solutions) used by the thesis and by Gonfa et al.
+mediapipe==0.10.21
+numpy<2

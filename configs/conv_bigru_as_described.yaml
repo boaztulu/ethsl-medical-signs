@@ -1,0 +1,21 @@
+# Conv2D + BiGRU landmark baseline from an earlier project on this dataset, transcribed as
+# literally as its description allows.
+# Given in the source: the layers, L2 1e-4 on kernels, learning rate 1e-4, batch size 16,
+#   a (48 x 150 x 3) landmark input with a Masking layer (zero padding).
+# Not specified in the source and assumed here: Adam, a constant learning rate, 60 epochs,
+#   no augmentation, which 150 landmarks (see data.conv_bigru_input), and how longer clips
+#   are reduced to 48 frames (48 positions spread over the clip).
+name: conv_bigru_as_described
+model: conv_bigru
+builder: conv_bigru
+builder_args: {t: 48, pad_short: true}
+optimizer: adam
+lr: 1.0e-4
+weight_decay: 2.0e-4      # Adam's coupled decay w*wd equals the gradient of Keras l2(1e-4)
+batch_size: 16
+max_epochs: 60
+warmup_epochs: 0
+schedule: constant
+label_smoothing: 0.0
+jitter: false
+grad_clip: 0

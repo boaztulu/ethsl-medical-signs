@@ -1,0 +1,9 @@
+# Runs the repository check on every push: only code, no data, weights, credentials or paths.
+name: repository check
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check_repo.py --all

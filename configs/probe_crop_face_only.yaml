@@ -1,0 +1,11 @@
+# Shortcut probe / ablation: the appearance stream with the face crop only (no hand crops). The face crop also shows clothing and backdrop around the head.
+name: probe_crop_face_only
+model: pose_transformer
+model_args: {dim: 192, depth: 4, heads: 4, dropout: 0.2, frames: 32, input_norm: true, input_dropout: 0.2}
+builder: crop_tokens
+builder_args: {t: 32, flip: 0.5, keep: [face]}
+source: [rtmw, dino_s]
+lr: 1.0e-3
+weight_decay: 0.05
+batch_size: 32
+max_epochs: 100

@@ -1,0 +1,15 @@
+# Training / analysis environment (torch is installed separately from the CUDA 12.8 wheel index: Blackwell GPUs need it)
+numpy
+pandas
+scipy
+scikit-learn
+opencv-python-headless
+av
+onnxruntime
+timm
+transformers
+einops
+pyyaml
+tqdm
+matplotlib
+pytest

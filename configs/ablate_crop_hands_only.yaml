@@ -1,0 +1,11 @@
+# Ablation: the appearance stream with the two hand crops only (no face crop).
+name: ablate_crop_hands_only
+model: pose_transformer
+model_args: {dim: 192, depth: 4, heads: 4, dropout: 0.2, frames: 32, input_norm: true, input_dropout: 0.2}
+builder: crop_tokens
+builder_args: {t: 32, flip: 0.5, keep: [hands]}
+source: [rtmw, dino_s]
+lr: 1.0e-3
+weight_decay: 0.05
+batch_size: 32
+max_epochs: 100

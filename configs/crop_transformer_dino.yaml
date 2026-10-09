@@ -1,0 +1,13 @@
+# Appearance stream: a temporal transformer over frozen DINOv2 features of the hand and face
+# crops of each frame (keypoints are used only to say whether a part was found). Trained with
+# left-right mirroring like the keypoint stream.
+name: crop_transformer_dino
+model: pose_transformer
+model_args: {dim: 192, depth: 4, heads: 4, dropout: 0.2, frames: 32, input_norm: true, input_dropout: 0.2}
+builder: crop_tokens
+builder_args: {t: 32, flip: 0.5}
+source: [rtmw, dino_s]
+lr: 1.0e-3
+weight_decay: 0.05
+batch_size: 32
+max_epochs: 100

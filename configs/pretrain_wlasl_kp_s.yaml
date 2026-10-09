@@ -1,0 +1,11 @@
+# Pretraining of the keypoint transformer (same size as kp_transformer_rtmw) on WLASL glosses.
+name: pretrain_wlasl_kp_s
+model: pose_transformer
+model_args: {dim: 192, depth: 4, heads: 4, dropout: 0.2, frames: 32}
+builder: kp_tokens
+builder_args: {t: 32, flip: 0.5}
+source: rtmw
+lr: 1.0e-3
+weight_decay: 0.05
+batch_size: 64
+max_epochs: 120

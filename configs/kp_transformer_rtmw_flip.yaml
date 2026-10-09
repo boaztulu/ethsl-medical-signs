@@ -1,0 +1,12 @@
+# kp_transformer_rtmw trained with left-right mirroring of half the training clips, so the
+# model sees every sign in both hands. Everything else is identical.
+name: kp_transformer_rtmw_flip
+model: pose_transformer
+model_args: {dim: 192, depth: 4, heads: 4, dropout: 0.2, frames: 32}
+builder: kp_tokens
+builder_args: {t: 32, flip: 0.5}
+source: rtmw
+lr: 1.0e-3
+weight_decay: 0.05
+batch_size: 32
+max_epochs: 100

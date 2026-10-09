@@ -1,0 +1,115 @@
+# Ethiopian medical sign language recognition
+
+Code for a study on recognising isolated Ethiopian Sign Language (EthSL) signs used in
+medical consultations, evaluated on signers the model has never seen.
+
+This repository contains code only. Video data, annotations, extracted features, results
+and model weights are not part of it, and the dataset is not public.
+
+## Layout
+
+Outputs are written next to the repository, into the parent of wherever it is cloned, so
+clone it into a project folder of its own:
+
+```
+mkdir project && git clone <url> project/code
+```
+
+```
+project/
+  code/        this repository
+  dataset/     clips in one folder per gloss, CSVNEW.csv, signer_exclusive_split.json
+  metadata/    clip manifest and run registry        (generated)
+  features/    cached keypoints and crop features    (generated)
+  runs/        predictions and results               (generated)
+  external/    public datasets and pretrained encoders (downloaded / generated)
+  logs/        job logs
+```
+
+`CSVNEW.csv` has one row per clip with the columns `video_id, signer_id, variation_id, gloss`;
+the clip is expected at `dataset/<gloss>/<video_id>`.
+
+| Path | Contents |
+|---|---|
+| `ethsl/` | Library: manifest, frame sampling, keypoint and crop features, models, training, folds, metrics, run registry |
+| `scripts/` | Command-line entry points: manifests, feature extraction, training protocols, summaries |
+| `configs/` | One YAML file per model configuration |
+| `slurm/` | Job scripts; site settings go in `slurm/site.sh` (copy `slurm/site.example.sh`) |
+| `env/` | Environment definitions and `create_envs.sh` |
+| `hooks/`, `.github/` | The commit check, as a Git hook and as a CI job |
+| `tests/` | Tests of the split logic, sampling, features, metrics and model definitions |
+
+## Setup
+
+Needs Linux and conda with mamba. Run from the `code` folder:
+
+```
+git config core.hooksPath hooks            # turn on the commit check for this clone
+cp slurm/site.example.sh slurm/site.sh     # then edit it
+source slurm/site.sh
+mkdir -p ../logs                           # SLURM does not create the log folder
+bash -l env/create_envs.sh                 # builds the `ethsl` and `ethsl-mp` environments
+PYTHONNOUSERSITE=1 $ETHSL_PYTHON -m pytest -q tests
+```
+
+Two interpreters are used: `$ETHSL_MP_PYTHON` for `scripts/extract_mediapipe.py`, and
+`$ETHSL_PYTHON` for everything else. Job scripts in `slurm/` are submitted from the `code`
+folder after `source slurm/site.sh`.
+
+## Pipeline
+
+1. `scripts/build_manifest.py` writes `metadata/manifest.tsv`: one row per annotated clip,
+   with its signer, recording condition, duplicate status and a derived backdrop label.
+2. Feature extraction, cached per clip. The pose and image models must be fetched once on a
+   machine with internet access (`scripts/extract_rtmw.py --download-only`,
+   `scripts/extract_crops_dino.py --download-only`); the jobs themselves run offline.
+   `scripts/extract_rtmw.py` and `scripts/extract_mediapipe.py` write whole-body keypoints;
+   `scripts/extract_crops_dino.py` writes hand-crop features and needs the RTMW keypoints first.
+3. `scripts/shortcut_baselines.py` measures how well the gloss can be predicted from
+   properties of the recording alone (clip length, backdrop, camera placement).
+4. `scripts/run_nested_loso.py` runs nested leave-one-signer-out for one configuration.
+   `--stage inner` uses validation signers only; `--stage confirm` also scores the held-out
+   signer and requires the run to be registered with `scripts/register_run.py` first.
+   Every use of a test signer is logged. `scripts/run_random_split.py` runs a random split
+   of the same clips, to measure how much mixing signers inflates accuracy.
+5. `scripts/run_fewsigner.py` runs the same procedure on a public benchmark (AUTSL) cut
+   down to four training signers and tested on unseen signers. Methods are developed there,
+   because with five signers every choice tuned on the target data is tuned on its test
+   signers. `scripts/autsl_manifest.py` prepares it; its docstring gives the expected layout
+   under `external/`.
+6. `scripts/pretrain_pose.py` pretrains a keypoint encoder on other sign-language datasets
+   (prepared by `scripts/wlasl_manifest.py` and `scripts/aslcitizen_manifest.py`). It prints
+   the name of the encoder file it saved; put that name into `init_from` of a fine-tuning
+   configuration. The `init_from` values in `configs/` name encoders that are not distributed
+   with this repository.
+7. `scripts/summarize.py`, `scripts/summarize_fewsigner.py`, `scripts/fuse_fewsigner.py`
+   and `scripts/inner_report.py` report results.
+
+## Evaluation rules built into the code
+
+- The unit of inference is the signer. The primary number is the mean of per-signer accuracy,
+  always shown with the per-signer values.
+- Frame sampling never repeats a frame and never pads, so a model cannot read clip length.
+- Keypoint features leave out body-point visibility and the hips, which identify camera framing.
+- The two earlier baselines are reproduced as described and are the exceptions to the two
+  rules above: one pads short clips, and both read raw coordinates including visibility.
+- A result is stored under an identity built from the recipe, the code version and the exact
+  clips and classes; results from different identities are never mixed.
+
+## What may be committed
+
+`scripts/check_repo.py` accepts only source, configuration, job-script and documentation
+files, in plain ASCII, without credentials, e-mail addresses or storage paths, and without
+any string listed in an untracked `.private-patterns` file (create one with the user names
+and account names of your site, one per line). It runs before each commit once
+`git config core.hooksPath hooks` has been set, and on every push as a CI job. `.gitignore`
+ignores everything that is not on the same allow-list.
+
+## Third-party data and models
+
+Public datasets (AUTSL, WLASL, ASL Citizen) and pretrained models (RTMW, MediaPipe, DINOv2)
+are obtained by the user under their own licences, several of which allow research use only.
+
+## Licence
+
+No licence has been chosen for this code yet.

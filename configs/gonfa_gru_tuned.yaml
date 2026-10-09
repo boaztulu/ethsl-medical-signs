@@ -1,0 +1,17 @@
+# The Gonfa et al. nine-GRU model with the learning rate the paper uses for its other models
+# (1e-4), a longer budget because that rate is slower, gradient clipping and a random phase per
+# clip. The network and its 30 x 1,662 raw-coordinate input are unchanged.
+name: gonfa_gru_tuned
+model: gonfa_gru
+builder: gonfa
+builder_args: {t: 30}
+optimizer: adam
+lr: 1.0e-4
+weight_decay: 0.0
+batch_size: 16
+max_epochs: 150
+warmup_epochs: 0
+schedule: constant
+label_smoothing: 0.0
+jitter: true
+grad_clip: 1.0

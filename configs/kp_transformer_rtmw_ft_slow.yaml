@@ -1,0 +1,15 @@
+# The keypoint transformer with mirroring, started from an encoder pretrained on WLASL
+# (American Sign Language, 2,000 glosses) and fine-tuned; the pretrained layers learn at
+# 0.3 times the learning rate of the new classification head.
+name: kp_transformer_rtmw_ft_slow
+model: pose_transformer
+model_args: {dim: 192, depth: 4, heads: 4, dropout: 0.2, frames: 32}
+builder: kp_tokens
+builder_args: {t: 32, flip: 0.5}
+source: rtmw
+init_from: external/pretrained/pretrain_wlasl_kp_s-a6413c8d40.pt
+encoder_lr_scale: 0.3
+lr: 1.0e-3
+weight_decay: 0.05
+batch_size: 32
+max_epochs: 100

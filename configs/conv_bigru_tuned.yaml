@@ -1,0 +1,18 @@
+# The Conv2D + BiGRU baseline with a training recipe of our own, so that the comparison with newer
+# models is not decided by the recipe: no zero padding (32 positions spread over every clip,
+# which also hides clip length), random phase per clip, higher learning rate with warm-up
+# and cosine decay, 100 epochs. The network and its raw-coordinate input are unchanged.
+name: conv_bigru_tuned
+model: conv_bigru
+builder: conv_bigru
+builder_args: {t: 32, pad_short: false}
+optimizer: adam
+lr: 3.0e-4
+weight_decay: 2.0e-4
+batch_size: 16
+max_epochs: 100
+warmup_epochs: 5
+schedule: cosine
+label_smoothing: 0.0
+jitter: true
+grad_clip: 1.0

@@ -1,0 +1,22 @@
+# Gonfa et al. (Scientific Reports 2025), the nine-GRU model, transcribed literally.
+# Stated in the paper: the layers and their sizes, dropout 0.3, Adam, batch size 16, 50 epochs,
+#   30 frames x 1,662 MediaPipe Holistic values per clip.
+# Assumed by us: learning rate 1e-3 (the paper gives it only in its tuner paragraph; its other three
+#   models use 1e-4), raw coordinates without normalisation (the paper does not mention any), and
+#   30 positions spread over each clip (the authors recorded exactly 30 live frames).
+# With the settings above the model did not leave the uniform prediction in our runs. It is kept
+# as the literal transcription; gonfa_gru_tuned.yaml is the comparator.
+name: gonfa_gru_as_published
+model: gonfa_gru
+builder: gonfa
+builder_args: {t: 30}
+optimizer: adam
+lr: 1.0e-3
+weight_decay: 0.0
+batch_size: 16
+max_epochs: 50
+warmup_epochs: 0
+schedule: constant
+label_smoothing: 0.0
+jitter: false
+grad_clip: 0

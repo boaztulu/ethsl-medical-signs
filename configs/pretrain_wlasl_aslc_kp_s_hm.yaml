@@ -1,0 +1,11 @@
+# Pretraining on WLASL plus ASL Citizen (train and validation signers), 60 epochs; otherwise as pretrain_wlasl_kp_s_hm.
+name: pretrain_wlasl_aslc_kp_s_hm
+model: pose_transformer
+model_args: {dim: 192, depth: 4, heads: 4, dropout: 0.2, frames: 32}
+builder: kp_tokens
+builder_args: {t: 32, flip: 0.5, head_motion_only: true}
+source: rtmw
+lr: 1.0e-3
+weight_decay: 0.05
+batch_size: 64
+max_epochs: 60

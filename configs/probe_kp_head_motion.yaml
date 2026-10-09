@@ -1,0 +1,11 @@
+# Shortcut probe: head and shoulders only, given as displacement from their clip-median position (static head-over-shoulder geometry removed).
+name: probe_kp_head_motion
+model: pose_transformer
+model_args: {dim: 192, depth: 4, heads: 4, dropout: 0.2, frames: 32}
+builder: kp_tokens
+builder_args: {t: 32, flip: 0.5, keep: [], head_motion_only: true}
+source: rtmw
+lr: 1.0e-3
+weight_decay: 0.05
+batch_size: 32
+max_epochs: 100

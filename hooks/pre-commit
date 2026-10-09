@@ -1,0 +1,4 @@
+#!/bin/bash
+# Refuse to commit anything that is not code (see scripts/check_repo.py).
+# Enable with: git config core.hooksPath hooks
+exec python3 "$(git rev-parse --show-toplevel)/scripts/check_repo.py"
