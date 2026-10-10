@@ -34,10 +34,12 @@ from ethsl import data, experiment, folds, manifest, paths, train  # noqa: E402
 ACCEPT = (0.95, 0.90, 0.80)   # share of development clips accepted when the threshold is set
 
 
-def confidence(logits):
-    z = logits - logits.max(axis=1, keepdims=True)
+def confidence(logits, n_known):
+    """Highest probability among the vocabulary classes. When the model has an extra
+    "not in the vocabulary" output, its probability mass counts against every class."""
+    z = logits.astype(np.float64) - logits.max(axis=1, keepdims=True)
     p = np.exp(z)
-    return (p / p.sum(axis=1, keepdims=True)).max(axis=1)
+    return (p / p.sum(axis=1, keepdims=True))[:, :n_known].max(axis=1)
 
 
 def auroc(pos, neg):
@@ -58,6 +60,7 @@ def run(args):
     pool = [r for r in manifest.load(SPEC.manifest)
             if r["usable"] and r["split_shipped"] in ("train", "val") and r["class_idx"] in set(classes)]
     landmarks = data.load_landmarks(pool, experiment.feature_folders(SPEC, cfg))
+    outliers = experiment.load_outliers(cfg, args.seed) if cfg["outliers"] else None
     all_signers = sorted({r["signer_id"] for r in pool})
     for i in args.draws:
         dev = list(DRAWS[i])
@@ -73,14 +76,16 @@ def run(args):
         fits = []
         for val in dev:   # inner loop: epoch count and out-of-fold confidences of the training signers
             fits.append(train.fit(cfg, folds.select(dev_rows, [s for s in dev if s != val]), folds.select(dev_rows, [val]),
-                                  landmarks, label_map, args.seed))
+                                  landmarks, label_map, args.seed, outliers=outliers))
         epochs = train.select_epochs([f["curve"] for f in fits])
-        oof_conf = np.concatenate([confidence(f["epoch_logits"][epochs - 1].astype(np.float32)) for f in fits])
-        fit = train.fit(cfg, dev_rows, test_known, landmarks, label_map, args.seed, epochs=epochs, track=False, return_model=True)
+        n_known = len(known)
+        oof_conf = np.concatenate([confidence(f["epoch_logits"][epochs - 1], n_known) for f in fits])
+        fit = train.fit(cfg, dev_rows, test_known, landmarks, label_map, args.seed, epochs=epochs, track=False,
+                        return_model=True, outliers=outliers)
         y = np.array([label_map[r["class_idx"]] for r in test_known])
         correct = fit["logits"].argmax(1) == y
-        conf_known = confidence(fit["logits"])
-        conf_withheld = confidence(train.predict_rows(fit["model"], cfg, test_withheld, landmarks))
+        conf_known = confidence(fit["epoch_logits"][-1], n_known)
+        conf_withheld = confidence(train.predict_rows(fit["model"], cfg, test_withheld, landmarks), n_known)
 
         result = {"run_id": identity["id"], "seed": args.seed, "draw": i, "holdout": args.holdout, "train_signers": dev,
                   "unseen_signers": len(all_signers) - len(dev), "known_clips": len(y), "withheld_clips": len(conf_withheld),

@@ -21,6 +21,9 @@ DEFAULTS = {
     # Pretrained start: a file written by scripts/pretrain_pose.py. Its name carries a hash of
     # its contents, so a configuration that names it is tied to those exact weights.
     "init_from": None, "encoder_lr_scale": 1.0,
+    # Outlier exposure: {"datasets": [...], "pool": N, "ratio": r}. The model gets one more
+    # output, "not in the vocabulary", trained on signs from other datasets (see fit).
+    "outliers": None,
 }
 
 
@@ -97,7 +100,8 @@ def predict_rows(model, cfg, rows, landmarks, seed=0, device=None, **builder_arg
 
 
 def fit(cfg, train_rows, eval_rows, landmarks, label_map, seed, epochs=None, device=None,
-        probe_signers=(), signer_disjoint=True, track=True, return_model=False, mirrored_eval=False):
+        probe_signers=(), signer_disjoint=True, track=True, return_model=False, mirrored_eval=False,
+        outliers=None):
     """Train on `train_rows`; score `eval_rows` after every epoch (only at the end if not `track`).
 
     Returns a dict with
@@ -115,6 +119,10 @@ def fit(cfg, train_rows, eval_rows, landmarks, label_map, seed, epochs=None, dev
     `signer_disjoint=False` is only for the random-split comparison (signers mixed).
     `mirrored_eval` adds "logits_mirrored": the final model scored on left-right mirrored
     eval clips (only for builders that can mirror, i.e. kp_tokens).
+    `outliers` = (rows, landmarks) of signs outside the vocabulary (see experiment.load_outliers).
+    The model then has one extra output trained to fire on them. "logits" stays restricted to
+    the vocabulary, so accuracy is computed as usual, and "unknown_logit" holds the extra
+    output for each eval clip; "epoch_logits" keeps all outputs.
     """
     cfg = resolve(cfg)
     if signer_disjoint:
@@ -128,7 +136,7 @@ def fit(cfg, train_rows, eval_rows, landmarks, label_map, seed, epochs=None, dev
     torch.backends.cudnn.deterministic, torch.backends.cudnn.benchmark = True, False
 
     num_classes = len(set(label_map.values()))
-    model = models.build(cfg["model"], num_classes, **cfg["model_args"])
+    model = models.build(cfg["model"], num_classes + (outliers is not None), **cfg["model_args"])
     if cfg["init_from"]:
         models.load_pretrained(model, paths.ROOT / cfg["init_from"])
     model.to(device)
@@ -147,6 +155,12 @@ def fit(cfg, train_rows, eval_rows, landmarks, label_map, seed, epochs=None, dev
     groups = [g for g in groups if g["params"]]
     opt = {"adam": torch.optim.Adam, "adamw": torch.optim.AdamW}[cfg["optimizer"]](groups, lr=cfg["lr"])
     train_loader = _loader(train_rows, landmarks, cfg, label_map, True, seed)
+    if outliers is not None:
+        mixed = data.WithOutliers(train_loader.dataset, outliers[0], outliers[1], data.builder(cfg["builder"], cfg["source"]),
+                                  n=int(round(cfg["outliers"]["ratio"] * len(train_rows))), unknown_label=num_classes,
+                                  seed=seed, **cfg["builder_args"])
+        train_loader = DataLoader(mixed, batch_size=cfg["batch_size"], shuffle=True, drop_last=True,
+                                  generator=torch.Generator().manual_seed(seed))
     eval_loader = _loader(eval_rows, landmarks, cfg, label_map, False, seed)
     steps = max(1, cfg["max_epochs"] * len(train_loader))
     warm = cfg["warmup_epochs"] * len(train_loader)
@@ -177,14 +191,18 @@ def fit(cfg, train_rows, eval_rows, landmarks, label_map, seed, epochs=None, dev
             total, batches = total + loss.item(), batches + 1
         losses.append(total / max(1, batches))
         if track or len(losses) == epochs:
-            logits = predict(model, eval_loader, device)
+            full = predict(model, eval_loader, device)
+            logits = full[:, :num_classes]
             curve.append(float((logits.argmax(1) == y_eval).mean()))
-            epoch_logits.append(logits.astype(np.float16))
+            epoch_logits.append(full.astype(np.float16))
     trained = bool(losses[-1] < 0.9 * math.log(num_classes) and logits.std(axis=0).max() > 1e-6)
     out = {"curve": np.array(curve), "logits": logits, "train_loss": np.array(losses), "trained": trained,
            "epoch_logits": epoch_logits}
+    if outliers is not None:
+        out["unknown_logit"] = full[:, num_classes]
     if mirrored_eval:
-        out["logits_mirrored"] = predict(model, _loader(eval_rows, landmarks, cfg, label_map, False, seed, mirror=True), device)
+        out["logits_mirrored"] = predict(model, _loader(eval_rows, landmarks, cfg, label_map, False, seed, mirror=True),
+                                         device)[:, :num_classes]
     if return_model:
         out["model"] = model
     return out

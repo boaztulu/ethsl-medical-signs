@@ -11,13 +11,40 @@ import time
 
 import numpy as np
 
-from . import data, folds, manifest, registry, train
+from . import data, datasets, folds, manifest, registry, train
 
 
 def feature_folders(spec, cfg):
     """Feature folders a configuration reads: `source` is one name or a list of names."""
     source = train.resolve(cfg)["source"]
     return [spec.features / s for s in ([source] if isinstance(source, str) else source)]
+
+
+def load_outliers(cfg, seed=0):
+    """(rows, landmarks) of a random pool of signs from other datasets, for outlier exposure.
+
+    cfg["outliers"] names the source datasets and the pool size. Clips come from the
+    sources' train and validation splits; clip ids are prefixed with the source name.
+    """
+    spec_ = train.resolve(cfg)["outliers"]
+    rng = np.random.default_rng(seed)
+    candidates = []
+    for name in spec_["datasets"]:
+        source = datasets.BY_NAME[name]
+        folders = feature_folders(source, cfg)
+        for r in manifest.load(source.manifest):
+            if r["usable"] and r["split_shipped"] in ("train", "val") and all((f / f"{r['clip_id']}.npz").exists() for f in folders):
+                candidates.append((name, r))
+    picks = [candidates[i] for i in rng.choice(len(candidates), size=min(spec_["pool"], len(candidates)), replace=False)]
+    rows, landmarks = [], {}
+    for name in spec_["datasets"]:
+        mine = [r for n, r in picks if n == name]
+        loaded = data.load_landmarks(mine, feature_folders(datasets.BY_NAME[name], cfg))
+        for r in mine:
+            row = {**r, "clip_id": f"{name}:{r['clip_id']}"}
+            rows.append(row)
+            landmarks[row["clip_id"]] = loaded[r["clip_id"]]
+    return rows, landmarks
 
 
 def prepare(spec, cfg, classes, signers):

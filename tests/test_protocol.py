@@ -194,3 +194,15 @@ def test_crop_tokens_mirror_swaps_hands_and_masks_missing_parts():
     lm["scores"][:, keypoints.RTMW_RIGHT_HAND] = 1.0          # right hand not found
     gone = keypoints.crop_tokens(lm)
     assert not gone[:, 384:768].any() and gone[:, :384].any() and not gone[:, -2].any()
+
+
+def test_outlier_slots_return_out_of_vocabulary_clips_with_the_extra_label():
+    build = keypoints.kp_tokens("rtmw")
+    inside = [{"clip_id": f"in{i}", "class_idx": i % 3} for i in range(6)]
+    outside = [{"clip_id": f"out{i}", "class_idx": 99} for i in range(4)]
+    lms = {r["clip_id"]: fake_rtmw(40, seed=i) for i, r in enumerate(inside + outside)}
+    base = data.ClipDataset(inside, lms, build, {0: 0, 1: 1, 2: 2}, train=True, seed=0)
+    mixed = data.WithOutliers(base, outside, lms, build, n=5, unknown_label=3, seed=0)
+    assert len(mixed) == 11
+    assert [mixed[i][1] for i in range(6)] == [0, 1, 2, 0, 1, 2]
+    assert all(mixed[i][1] == 3 and mixed[i][0].shape == (32, keypoints.TOKEN_DIM["rtmw"]) for i in range(6, 11))

@@ -69,6 +69,26 @@ def load_landmarks(rows, folders):
     return out
 
 
+class WithOutliers(Dataset):
+    """Training clips followed by `n` slots, each returning a random out-of-vocabulary clip
+    labelled `unknown_label`. A different outlier clip is drawn every time a slot is read,
+    so each epoch sees a new sample of the outlier pool."""
+
+    def __init__(self, base, outlier_rows, outlier_landmarks, build, n, unknown_label, seed=0, **builder_args):
+        self.base, self.rows, self.landmarks, self.build = base, outlier_rows, outlier_landmarks, build
+        self.n, self.unknown_label, self.args = n, unknown_label, builder_args
+        self.rng = np.random.default_rng(seed + 1)
+
+    def __len__(self):
+        return len(self.base) + self.n
+
+    def __getitem__(self, i):
+        if i < len(self.base):
+            return self.base[i]
+        r = self.rows[self.rng.integers(len(self.rows))]
+        return torch.from_numpy(self.build(self.landmarks[r["clip_id"]], self.rng, **self.args)), self.unknown_label
+
+
 class ClipDataset(Dataset):
     """Clips with their class index. `label_map` maps dataset class_idx to 0..C-1.
 
