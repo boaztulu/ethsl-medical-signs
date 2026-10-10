@@ -81,7 +81,9 @@ folder after `source slurm/site.sh`.
    simulation never loads. `scripts/run_openset.py` withholds a tenth of the classes from
    training and measures whether clips of those classes are declined; it stores every clip's
    outputs and features, and its `--report` compares several ways of scoring how familiar a
-   clip looks (class probability, distance to class centres or to training clips). A configuration with
+   clip looks (class probability, distance to class centres or to training clips).
+   `scripts/run_signer_count.py` repeats that test with two to seven training signers, at a
+   fixed number of clips per signer and at a fixed total number of clips. A configuration with
    an `outliers` entry trains one extra output, "not in the vocabulary", on signs from other
    sign-language datasets.
 6. `scripts/pretrain_pose.py` pretrains a keypoint encoder on other sign-language datasets

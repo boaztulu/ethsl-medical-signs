@@ -265,3 +265,19 @@ def test_familiarity_scores_rank_a_new_cluster_below_known_ones():
     lw = pytest.importorskip("sklearn.covariance")
     assert np.allclose(ro.shrunk_covariance(x), lw.ledoit_wolf(x, assume_centered=True)[0], atol=1e-8)
     assert np.all(np.linalg.eigvalsh(ro.shrunk_covariance(np.ones((5, 3)) * rng.normal(size=(5, 1)))) > 0)   # rank one, still invertible
+
+
+def test_signer_count_subsets_are_balanced():
+    import itertools
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import run_signer_count as sc
+    seven = set(sc.TRAINABLE)
+    assert len(seven) == 7
+    for k, subsets in sc.SUBSETS.items():
+        assert all(len(set(s)) == k and set(s) <= seven for s in subsets) and len(set(map(frozenset, subsets))) == len(subsets)
+        uses = [sum(signer in s for s in subsets) for signer in seven]
+        assert len(set(uses)) == 1, (k, uses)                     # every signer trains equally often
+    together = lambda k: {sum(a in s and b in s for s in sc.SUBSETS[k]) for a, b in itertools.combinations(seven, 2)}
+    assert together(3) == {1} and together(4) == {2}              # every pair of signers shares a subset equally often
