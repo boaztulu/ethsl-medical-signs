@@ -78,7 +78,8 @@ folder after `source slurm/site.sh`.
    signers. `scripts/autsl_manifest.py` prepares it; its docstring gives the expected layout
    under `external/`. `scripts/run_autsl_standard.py` scores a finished configuration on
    AUTSL's standard protocol (all classes, official split), whose test signers the
-   simulation never loads.
+   simulation never loads. `scripts/run_openset.py` withholds a tenth of the classes from
+   training and measures whether clips of those classes are declined.
 6. `scripts/pretrain_pose.py` pretrains a keypoint encoder on other sign-language datasets
    (prepared by `scripts/wlasl_manifest.py` and `scripts/aslcitizen_manifest.py`). It prints
    the name of the encoder file it saved; put that name into `init_from` of a fine-tuning

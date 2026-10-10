@@ -1,0 +1,12 @@
+# Pretraining on WLASL, ASL Citizen and AUTSL (train and validation signers of each), 60 epochs.
+# For models that are NOT evaluated on AUTSL: this encoder has seen AUTSL's training signers.
+name: pretrain_wlasl_aslc_autsl_kp_s_hm
+model: pose_transformer
+model_args: {dim: 192, depth: 4, heads: 4, dropout: 0.2, frames: 32}
+builder: kp_tokens
+builder_args: {t: 32, flip: 0.5, head_motion_only: true}
+source: rtmw
+lr: 1.0e-3
+weight_decay: 0.05
+batch_size: 64
+max_epochs: 60

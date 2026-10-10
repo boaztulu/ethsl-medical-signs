@@ -87,6 +87,15 @@ def predict(model, loader, device):
     return torch.cat([model(x.to(device)).float().cpu() for x, _ in loader]).numpy()
 
 
+def predict_rows(model, cfg, rows, landmarks, seed=0, device=None, **builder_args):
+    """Logits of a trained model on clips whose labels play no part (for example clips of
+    classes the model was not trained on)."""
+    cfg = resolve(cfg)
+    device = device or next(model.parameters()).device
+    no_labels = {r["class_idx"]: 0 for r in rows}
+    return predict(model, _loader(rows, landmarks, cfg, no_labels, False, seed, **builder_args), device)
+
+
 def fit(cfg, train_rows, eval_rows, landmarks, label_map, seed, epochs=None, device=None,
         probe_signers=(), signer_disjoint=True, track=True, return_model=False, mirrored_eval=False):
     """Train on `train_rows`; score `eval_rows` after every epoch (only at the end if not `track`).
