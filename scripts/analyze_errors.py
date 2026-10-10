@@ -8,8 +8,9 @@ columns `index` (class index), `english`, `type`, `clinical_domain` and `red_fla
 accuracy by sign type and by clinical domain, the most frequent confusions, how many errors
 stay within a clinical domain, and how urgent symptoms are handled: an urgent symptom
 recognised as a different urgent symptom is reported separately and never counted as a success.
-Numbers are means over seeds (each seed is one model); group accuracies are means over signers
-of per-signer accuracy, like the primary metric. This file is deliberately outside the package:
+Numbers are means over seeds (each seed is one model). Group accuracies are means over signers
+of per-signer accuracy, like the primary metric; the confusion shares, the share of errors
+staying within a group and the urgent-symptom shares are over all held-out signers' clips together. This file is deliberately outside the package:
 adding analysis code must not change the identity of training runs.
 """
 import argparse
@@ -53,6 +54,19 @@ def error_locality(pred, y, group_of_class):
     return float((group[pred[wrong]] == group[y[wrong]]).mean()) if wrong.any() else float("nan")
 
 
+def locality_reference(pred, y, group_of_class):
+    """Two references for error_locality: the share of errors whose true class has another
+    class in its group (an error on a class alone in its group cannot stay, so this is the
+    most error_locality could be), and the error_locality expected if every error went to a
+    wrong class chosen at random."""
+    group = np.asarray(group_of_class)
+    others = np.array([(group == g).sum() - 1 for g in group])
+    wrong = pred != y
+    if not wrong.any():
+        return float("nan"), float("nan")
+    return float((others[y[wrong]] > 0).mean()), float((others[y[wrong]] / (len(group) - 1)).mean())
+
+
 def urgency_metrics(pred, y, urgent_class):
     """How urgent ("red-flag") classes are handled.
 
@@ -62,7 +76,9 @@ def urgency_metrics(pred, y, urgent_class):
                         wrong emergency, so this must not be counted as a success
     missed              urgent clips given a non-urgent class
     false_alarm         non-urgent clips given an urgent class
-    precision           clips given an urgent class that really are urgent
+    precision           clips given an urgent class that really are urgent (this counts a
+                        wrong-emergency clip as urgent, which it is)
+    precision_exact     clips given an urgent class that are exactly that class
     """
     urgent = np.asarray(urgent_class, bool)
     is_u, said_u = urgent[y], urgent[pred]
@@ -79,6 +95,7 @@ def urgency_metrics(pred, y, urgent_class):
         "missed": share(is_u & ~said_u, n_u),
         "false_alarm": share(~is_u & said_u, n_n),
         "precision": share(said_u & is_u, n_said),
+        "precision_exact": share(said_u & (pred == y), n_said),
     }
 
 
@@ -115,6 +132,11 @@ def main():
         urgent = [r["red_flag"] in args.urgent for r in rows]
         seeds = [pooled(sd) for sd in run["seeds"].values()]
         print(f"\n{name}  [run {run['id']}, {len(seeds)} seeds, {len(rows)} classes, {sum(urgent)} urgent]")
+        if run["other_ids"]:
+            print(f"  note: older runs of this configuration exist and are not shown: {', '.join(run['other_ids'])}")
+        if not run["trained"]:
+            print("  DID NOT TRAIN: the training loss stayed near the uniform-guess level in at least one fold. "
+                  "The breakdown below describes an optimisation failure, not the errors of a model.")
 
         for column, title in (("type", "by sign type"), ("clinical_domain", "by clinical domain")):
             groups = [r[column] for r in rows]
@@ -123,8 +145,13 @@ def main():
                 for g, (a, n) in group_accuracy(pred, y, who, groups).items():
                     acc[g].append((a, n))
             local = np.nanmean([error_locality(pred, y, groups) for pred, y, _ in seeds])
-            print(f"  accuracy {title}: " + "; ".join(f"{g} {100 * np.mean([a for a, _ in v]):.1f}% ({v[0][1]} clips)" for g, v in sorted(acc.items())))
-            print(f"    errors that stay within the same {column.replace('_', ' ')}: {100 * local:.0f}%")
+            most, chance = np.nanmean([locality_reference(pred, y, groups) for pred, y, _ in seeds], axis=0)
+            size = collections.Counter(groups)
+            print(f"  accuracy {title}: " + "; ".join(
+                f"{g} {100 * np.mean([a for a, _ in v]):.1f}% ({v[0][1]} clips, {size[g]} class{'es' if size[g] > 1 else ''})" for g, v in sorted(acc.items())))
+            print(f"    errors that stay within the same {column.replace('_', ' ')}: {100 * local:.0f}%"
+                  + (f"  (at most {100 * most:.0f}% could, the rest fall on a class alone in its group;" if most < 1 else "  (")
+                  + f" {100 * chance:.0f}% expected from a random wrong class)")
 
         counts = collections.Counter()
         totals = collections.Counter()
@@ -140,10 +167,11 @@ def main():
         if any(urgent):
             m = [urgency_metrics(pred, y, urgent) for pred, y, _ in seeds]
             mean = {k: float(np.nanmean([x[k] for x in m])) for k in m[0]}
-            print(f"  urgent symptoms ({int(mean['urgent_clips'])} test clips per seed; red_flag in {args.urgent}):")
+            print(f"  urgent symptoms ({int(mean['urgent_clips'])} test clips per seed, all held-out signers together; red_flag in {args.urgent}):")
             print(f"    recognised exactly {100 * mean['exact_recall']:.1f}%   recognised as a different urgent symptom {100 * mean['wrong_urgent']:.1f}%"
                   f"   recognised as non-urgent {100 * mean['missed']:.1f}%")
-            print(f"    non-urgent clips recognised as urgent {100 * mean['false_alarm']:.1f}%   of clips recognised as urgent, truly urgent {100 * mean['precision']:.1f}%")
+            print(f"    non-urgent clips recognised as urgent {100 * mean['false_alarm']:.1f}%   of clips recognised as urgent: truly urgent {100 * mean['precision']:.1f}%, "
+                  f"the right symptom {100 * mean['precision_exact']:.1f}%")
 
 
 if __name__ == "__main__":

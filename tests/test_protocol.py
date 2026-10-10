@@ -222,11 +222,15 @@ def test_urgency_metrics_separate_wrong_emergency_from_success():
     assert m["missed"] == pytest.approx(1 / 5) and m["kept_urgent"] == pytest.approx(4 / 5)
     assert m["false_alarm"] == pytest.approx(1 / 3) and m["precision"] == pytest.approx(4 / 5)
     assert m["exact_recall"] + m["wrong_urgent"] + m["missed"] == pytest.approx(1.0)
+    assert m["precision_exact"] == pytest.approx(3 / 5)             # 5 clips called urgent, 3 of them the right class
     groups = ["a", "a", "b", "b"]
     acc = analysis.group_accuracy(pred, y, np.array([0, 0, 0, 0, 1, 1, 1, 1]), groups)
     assert acc["a"][1] == 5 and acc["b"][1] == 3
     assert analysis.error_locality(pred, y, groups) == pytest.approx(1 / 3)   # of 3 errors, one stays in its group
     assert analysis.confusion_pairs(pred, y, top=1)[0][2] == 1
+    most, chance = analysis.locality_reference(pred, y, groups)     # every class has one other class in its group
+    assert most == pytest.approx(1.0) and chance == pytest.approx(1 / 3)
+    assert analysis.locality_reference(pred, y, ["a", "a", "b", "c"])[0] == pytest.approx(2 / 3)   # the error on class 2 cannot stay
 
 
 def test_familiarity_scores_rank_a_new_cluster_below_known_ones():
@@ -248,6 +252,9 @@ def test_familiarity_scores_rank_a_new_cluster_below_known_ones():
     for name in ro.SCORES[3:]:                              # the feature-based scores
         assert ro.auroc(a[name], b[name]) > 0.95, name
     assert ro.auroc(np.array([2.0, 3.0]), np.array([0.0, 1.0])) == 1.0 and ro.auroc(np.array([0.0]), np.array([1.0])) == 0.0
+    assert ro.auroc(np.array([1.0]), np.array([1.0])) == 0.5        # a tie counts one half, whichever group comes first
+    tied = np.round(rng.normal(size=300), 1)
+    assert ro.auroc(tied[:200], tied[200:]) + ro.auroc(tied[200:], tied[:200]) == pytest.approx(1.0)
 
     x = rng.normal(size=(200, 12)) @ rng.normal(size=(12, 12))
     x -= x.mean(axis=0)

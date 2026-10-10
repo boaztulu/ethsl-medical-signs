@@ -122,10 +122,10 @@ SCORES = ("highest probability", "highest logit", "log-sum of logits (energy)", 
 
 
 def auroc(pos, neg):
-    """Probability that a known-class clip gets a higher confidence than a withheld-class clip."""
-    order = np.argsort(np.concatenate([pos, neg]), kind="mergesort")
-    ranks = np.empty(len(order))
-    ranks[order] = np.arange(1, len(order) + 1)
+    """Probability that a known-class clip gets a higher score than a withheld-class clip;
+    a tie counts one half."""
+    _, inverse, counts = np.unique(np.concatenate([pos, neg]), return_inverse=True, return_counts=True)
+    ranks = (np.cumsum(counts) - (counts - 1) / 2)[inverse]        # tied values share their mean rank
     return float((ranks[:len(pos)].sum() - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg)))
 
 
@@ -216,24 +216,43 @@ def run(args):
               f"({100 * t['accuracy_on_accepted']:.1f}% correct), declines {100 * t['withheld_declined']:.1f}% of withheld-class clips", flush=True)
 
 
+REFERENCE_BASED = SCORES[3:]
+
+
 def compare_scores(files):
     """Every score in SCORES on the stored outputs of the given runs."""
     rows = {s: [] for s in SCORES}
+    matched = {s: [] for s in REFERENCE_BASED}
     extra = []
     for f in files:
         z = np.load(f)
-        n = int(z["n_known"])
-        known = familiarity(z["known_logits"], z["known_feats"], z["ref_feats"], z["ref_y"], n)
-        withheld = familiarity(z["withheld_logits"], z["withheld_feats"], z["ref_feats"], z["ref_y"], n)
+        n, n_k = int(z["n_known"]), len(z["known_y"])
+        logits = np.concatenate([z["known_logits"], z["withheld_logits"]])     # known clips first
+        feats = np.concatenate([z["known_feats"], z["withheld_feats"]])
+        full = familiarity(logits, feats, z["ref_feats"], z["ref_y"], n)
         held = [familiarity(z[f"fold{k}_held_logits"], z[f"fold{k}_held_feats"], z[f"fold{k}_ref_feats"], z[f"fold{k}_ref_y"], n)
                 for k in range(4)]
+        thr = {s: np.quantile(np.concatenate([h[s] for h in held]), 0.10) for s in SCORES}   # accepts 90% of out-of-fold clips
         correct = z["known_logits"][:, :n].argmax(axis=1) == z["known_y"]
+
+        def at_threshold(score, t):
+            keep = score[:n_k] >= t
+            return keep.mean(), correct[keep].mean() if keep.any() else np.nan, (score[n_k:] < t).mean()
+
         for s in SCORES:
-            thr = np.quantile(np.concatenate([h[s] for h in held]), 0.10)       # accepts 90% of out-of-fold clips
-            keep = known[s] >= thr
-            oracle = np.quantile(known[s], 0.10)                               # accepts 90% of the unseen signers' known clips
-            rows[s].append((auroc(known[s], withheld[s]), keep.mean(), correct[keep].mean() if keep.any() else np.nan,
-                            (withheld[s] < thr).mean(), (withheld[s] < oracle).mean()))
+            known, withheld = full[s][:n_k], full[s][n_k:]
+            oracle = np.quantile(known, 0.10)                      # accepts 90% of the unseen signers' known clips
+            rows[s].append((auroc(known, withheld),) + at_threshold(full[s], thr[s]) + ((withheld < oracle).mean(),))
+        # Each threshold was set against a reference of three signers' clips, while the refit
+        # model's reference holds four, and a distance to a larger reference set is smaller for
+        # that reason alone. So also score against each three-signer part of the reference.
+        parts = []
+        for signer in z["train_signers"]:
+            m = z["ref_signer"] != signer
+            part = familiarity(logits, feats, z["ref_feats"][m], z["ref_y"][m], n)
+            parts.append([at_threshold(part[s], thr[s]) for s in REFERENCE_BASED])
+        for j, s in enumerate(REFERENCE_BASED):
+            matched[s].append(np.nanmean([p[j] for p in parts], axis=0))
 
         def mean_prob(part):   # the refit model and the four models that each lack one training signer
             p = [np.exp(lg - lg.max(axis=1, keepdims=True)) for lg in
@@ -244,26 +263,46 @@ def compare_scores(files):
         extra.append((auroc(pk.max(axis=1), pw.max(axis=1)), (pk.argmax(axis=1) == z["known_y"]).mean(),
                       (pw.max(axis=1) < np.quantile(pk.max(axis=1), 0.10)).mean()))
     base = np.array(rows[SCORES[0]])
-    print(f"  scores compared on {len(files)} runs with stored outputs. Threshold: accepts 90% of out-of-fold clips of the training signers.")
-    print("  score                                              AUROC   runs above    known     correct among   withheld   withheld declined if 90% of the")
-    print("                                                             the first     accepted  accepted        declined   unseen signers' known clips pass")
+    print(f"  scores compared on {len(files)} runs with stored outputs")
+    print("  separation of known from withheld clips of unseen signers (no threshold from the training signers involved):")
+    print("    score                                              AUROC   runs above    withheld declined at the threshold that passes")
+    print("                                                               the first     90% of the unseen signers' known clips")
     for s in SCORES:
         r = np.array(rows[s])
-        print(f"    {s:48s} {r[:, 0].mean():.3f}   {int((r[:, 0] > base[:, 0]).sum()):2d} of {len(r):2d}    {100 * r[:, 1].mean():5.1f}%    "
-              f"{100 * np.nanmean(r[:, 2]):5.1f}%          {100 * r[:, 3].mean():5.1f}%     {100 * r[:, 4].mean():5.1f}%")
+        print(f"    {s:48s} {r[:, 0].mean():.3f}   {int((r[:, 0] > base[:, 0]).sum()):2d} of {len(r):2d}      {100 * r[:, 4].mean():5.1f}%")
     e = np.array(extra)
-    print(f"    {'highest mean probability of five models*':48s} {e[:, 0].mean():.3f}   {int((e[:, 0] > base[:, 0]).sum()):2d} of {len(e):2d}"
-          f"                                                 {100 * e[:, 2].mean():5.1f}%")
+    print(f"    {'highest mean probability of five models*':48s} {e[:, 0].mean():.3f}   {int((e[:, 0] > base[:, 0]).sum()):2d} of {len(e):2d}      {100 * e[:, 2].mean():5.1f}%")
     print(f"    * the refit model averaged with the four models that each lack one training signer; known top-1 {100 * e[:, 1].mean():.1f}%."
           " No out-of-fold threshold exists for it.")
+    print("  at the threshold that accepts 90% of the training signers' out-of-fold clips:")
+    print("    score                                              known accepted   correct among accepted   withheld declined")
+    for s in SCORES:
+        r = np.array(rows[s])
+        print(f"    {s:48s}    {100 * r[:, 1].mean():5.1f}%           {100 * np.nanmean(r[:, 2]):5.1f}%                  {100 * r[:, 3].mean():5.1f}%")
+        if s in matched:
+            r = np.array(matched[s])
+            print(f"    {'  same, reference cut to three signers**':48s}    {100 * r[:, 0].mean():5.1f}%           {100 * np.nanmean(r[:, 1]):5.1f}%                  {100 * r[:, 2].mean():5.1f}%")
+    print("    ** a threshold for a score that needs reference clips is set against three signers' clips (a model that lacks the fourth),")
+    print("       but the refit model's reference holds four signers' clips, which shifts such a score by itself. These rows score against")
+    print("       each three-signer part of the refit model's reference instead (mean of the four parts).")
 
 
 def report(name, holdouts=None):
     found = sorted((paths.RUNS / name / "autsl-openset").glob("*/seed*/draw*_holdout*/result.json"))
     found = [p for p in found if holdouts is None or int(p.parent.name.split("holdout")[1]) in holdouts]
-    results = [json.loads(p.read_text()) for p in found]
-    if not results:
+    if not found:
         sys.exit(f"{name}: no open-set results")
+    # Results from different versions of the code are not mixed: keep the version of the newest result.
+    code = {p: json.loads((p.parents[1] / "identity.json").read_text())["code"] for p in found}
+    newest = code[max(found, key=lambda p: p.stat().st_mtime)]
+    older = sum(code[p] != newest for p in found)
+    found = [p for p in found if code[p] == newest]
+    results = [json.loads(p.read_text()) for p in found]
+    cells = [(r["seed"], r["draw"], r["holdout"]) for r in results]
+    if len(set(cells)) < len(cells):
+        sys.exit(f"{name}: two results of one code version share a seed, draw and withheld set")
+    if older:
+        print(f"note: {older} results from earlier versions of the code exist and are not shown")
     print(f"{name}: {len(results)} runs ({len({r['draw'] for r in results})} draws x {len({r['holdout'] for r in results})} withheld sets)")
     print(f"  known classes, unseen signers: top-1 {100 * np.mean([r['known_top1'] for r in results]):.1f}%;  "
           f"known vs withheld by confidence: AUROC {np.mean([r['auroc'] for r in results]):.3f} "
