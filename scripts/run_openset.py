@@ -38,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_fewsigner import DRAWS, SPEC, capped  # noqa: E402
 
-from ethsl import data, experiment, folds, manifest, paths, train  # noqa: E402
+from ethsl import data, experiment, folds, manifest, models, paths, train  # noqa: E402
 
 ACCEPT = (0.95, 0.90, 0.80)   # share of development clips accepted when the threshold is set
 
@@ -51,12 +51,18 @@ def confidence(logits, n_known):
     return (p / p.sum(axis=1, keepdims=True))[:, :n_known].max(axis=1)
 
 
+def read_layer(model):
+    """The classification layer, whose input is a clip's feature vector."""
+    for name in ("head", "out"):
+        if hasattr(model, name):
+            return getattr(model, name)
+    sys.exit("feature scores need a model whose classification layer is called `head` or `out`")
+
+
 def outputs(model, cfg, rows, landmarks):
     """Logits and the features the classification layer reads, for each clip in order."""
-    if not hasattr(model, "head"):
-        sys.exit("feature scores need a model whose last layer is called `head`")
     grabbed = []
-    hook = model.head.register_forward_pre_hook(lambda _, inputs: grabbed.append(inputs[0].detach().cpu().numpy()))
+    hook = read_layer(model).register_forward_pre_hook(lambda _, inputs: grabbed.append(inputs[0].detach().cpu().numpy()))
     try:
         logits = train.predict_rows(model, cfg, rows, landmarks)
     finally:
@@ -132,6 +138,7 @@ def auroc(pos, neg):
 def run(args):
     with open(args.config, encoding="utf-8") as f:
         cfg = train.resolve(yaml.safe_load(f))
+    read_layer(models.build(cfg["model"], 2, **cfg["model_args"]))   # stop now, not after the inner runs, if features cannot be read
     classes = [int(c) for c in (SPEC.video_root / "fewsigner_classes.txt").read_text().split()]
     withheld = set(classes[args.holdout::10])
     known = [c for c in classes if c not in withheld]

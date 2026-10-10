@@ -150,8 +150,8 @@ def main():
             print(f"  accuracy {title}: " + "; ".join(
                 f"{g} {100 * np.mean([a for a, _ in v]):.1f}% ({v[0][1]} clips, {size[g]} class{'es' if size[g] > 1 else ''})" for g, v in sorted(acc.items())))
             print(f"    errors that stay within the same {column.replace('_', ' ')}: {100 * local:.0f}%"
-                  + (f"  (at most {100 * most:.0f}% could, the rest fall on a class alone in its group;" if most < 1 else "  (")
-                  + f" {100 * chance:.0f}% expected from a random wrong class)")
+                  + (f"  (at most {100 * most:.0f}% could, the rest fall on a class alone in its group; " if most < 1 else "  (")  # nothing to add when every error could stay
+                  + f"{100 * chance:.0f}% expected from a random wrong class)")
 
         counts = collections.Counter()
         totals = collections.Counter()

@@ -249,6 +249,10 @@ def test_familiarity_scores_rank_a_new_cluster_below_known_ones():
     a = ro.familiarity(known @ head.T, known, ref, ref_y, 5)
     b = ro.familiarity(new @ head.T, new, ref, ref_y, 5)
     assert set(a) == set(ro.SCORES)
+    from ethsl import models
+    for built, name in ((models.PoseTransformer(3, input_dim=8, dim=16, depth=1, heads=2, frames=4), "head"),
+                        (models.ConvBiGRUBaseline(3), "out"), (models.GonfaGRU(3), "head")):
+        assert ro.read_layer(built) is getattr(built, name)        # the layer that outputs the classes
     for name in ro.SCORES[3:]:                              # the feature-based scores
         assert ro.auroc(a[name], b[name]) > 0.95, name
     assert ro.auroc(np.array([2.0, 3.0]), np.array([0.0, 1.0])) == 1.0 and ro.auroc(np.array([0.0]), np.array([1.0])) == 0.0
