@@ -15,6 +15,15 @@ is accepted, and is then applied unchanged to the unseen signers. Reported per r
 accuracy on known classes, how well confidence separates known from withheld classes
 (area under the ROC curve), and at each threshold the share of known clips accepted, the
 accuracy on those, and the share of withheld-class clips declined.
+
+Each run also stores, for every clip, the logits and the features the classification layer
+reads (outputs.npz), so that other ways of scoring familiarity can be compared without
+retraining: see SCORES. --report compares them on the stored outputs (--holdouts restricts
+the report to some withheld sets, so that a score can be chosen on some and checked on others). For a score that needs
+reference clips (distance to class centres or to training clips), the reference is the
+training set of the model that produced the features, and the threshold again comes from
+out-of-fold clips: each training signer scored by a model refit without that signer, against
+that model's own training clips.
 Results go to runs/<config name>/autsl-openset/<run id>/seed<k>/draw<i>_holdout<k>/.
 """
 import argparse
@@ -40,6 +49,76 @@ def confidence(logits, n_known):
     z = logits.astype(np.float64) - logits.max(axis=1, keepdims=True)
     p = np.exp(z)
     return (p / p.sum(axis=1, keepdims=True))[:, :n_known].max(axis=1)
+
+
+def outputs(model, cfg, rows, landmarks):
+    """Logits and the features the classification layer reads, for each clip in order."""
+    if not hasattr(model, "head"):
+        sys.exit("feature scores need a model whose last layer is called `head`")
+    grabbed = []
+    hook = model.head.register_forward_pre_hook(lambda _, inputs: grabbed.append(inputs[0].detach().cpu().numpy()))
+    try:
+        logits = train.predict_rows(model, cfg, rows, landmarks)
+    finally:
+        hook.remove()
+    return logits.astype(np.float16), np.concatenate(grabbed).astype(np.float16)
+
+
+def shrunk_covariance(x):
+    """Covariance of centred rows `x`, shrunk towards a multiple of the identity by the
+    Ledoit-Wolf amount, so that it can be inverted when directions have almost no variance."""
+    n, p = x.shape
+    s = x.T @ x / n
+    mu = np.trace(s) / p
+    spread = (s ** 2).sum() - p * mu ** 2
+    noise = ((x ** 2).sum(axis=1) ** 2).sum() / n - (s ** 2).sum()
+    shrink = 1.0 if spread <= 0 else float(np.clip(noise / (n * spread), 0.0, 1.0))
+    return (1 - shrink) * s + shrink * mu * np.eye(p)
+
+
+def _unit(a):
+    return a / np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-12)
+
+
+def _sq_dist(a, b):
+    return np.maximum((a ** 2).sum(1)[:, None] - 2 * a @ b.T + (b ** 2).sum(1)[None], 0.0)
+
+
+NEIGHBOURS = 5   # fixed in advance, not tuned
+
+
+def familiarity(logits, feats, ref_feats, ref_y, n_known):
+    """Scores of how much each clip looks like the vocabulary; higher means more familiar.
+
+    `logits`, `feats` belong to the clips being scored; `ref_feats`, `ref_y` to the training
+    clips of the model that produced them. The first three scores read the outputs only.
+    """
+    z = logits[:, :n_known].astype(np.float64)
+    f, r = feats.astype(np.float64), ref_feats.astype(np.float64)
+    classes = np.unique(ref_y)
+    out = {"highest probability": confidence(logits, n_known),
+           "highest logit": z.max(axis=1),
+           "log-sum of logits (energy)": z.max(axis=1) + np.log(np.exp(z - z.max(axis=1, keepdims=True)).sum(axis=1))}
+
+    fu, ru = _unit(f), _unit(r)
+    centres = _unit(np.stack([ru[ref_y == c].mean(axis=0) for c in classes]))
+    out["cosine to nearest class centre"] = (fu @ centres.T).max(axis=1)
+    out[f"distance to {NEIGHBOURS}th nearest training clip"] = -np.sqrt(np.partition(_sq_dist(fu, ru), NEIGHBOURS - 1, axis=1)[:, NEIGHBOURS - 1])
+
+    means = np.stack([r[ref_y == c].mean(axis=0) for c in classes])
+    within = r - means[np.searchsorted(classes, ref_y)]
+    white = np.linalg.cholesky(np.linalg.inv(shrunk_covariance(within)))     # x @ white has identity covariance
+    nearest = _sq_dist(f @ white, means @ white).min(axis=1)
+    out["Mahalanobis distance to nearest class"] = -nearest
+    centre = r.mean(axis=0, keepdims=True)
+    white0 = np.linalg.cholesky(np.linalg.inv(shrunk_covariance(r - centre)))
+    out["Mahalanobis, relative to the whole training set"] = -(nearest - _sq_dist(f @ white0, centre @ white0)[:, 0])
+    return out
+
+
+SCORES = ("highest probability", "highest logit", "log-sum of logits (energy)", "cosine to nearest class centre",
+          f"distance to {NEIGHBOURS}th nearest training clip", "Mahalanobis distance to nearest class",
+          "Mahalanobis, relative to the whole training set")
 
 
 def auroc(pos, neg):
@@ -80,17 +159,49 @@ def run(args):
         epochs = train.select_epochs([f["curve"] for f in fits])
         n_known = len(known)
         oof_conf = np.concatenate([confidence(f["epoch_logits"][epochs - 1], n_known) for f in fits])
+
+        def labels(rows_):
+            return np.array([label_map[r["class_idx"]] for r in rows_])
+
+        # The models behind the out-of-fold predictions, rebuilt to read their features: the
+        # same training stopped at the chosen epoch. `refit_gap` records how closely each
+        # reproduces the tracked run it repeats.
+        stored, refit_gap = {}, 0.0
+        for k, val in enumerate(dev):
+            tr, ev = folds.select(dev_rows, [s for s in dev if s != val]), folds.select(dev_rows, [val])
+            again = train.fit(cfg, tr, ev, landmarks, label_map, args.seed, epochs=epochs, track=False,
+                              return_model=True, outliers=outliers)
+            refit_gap = max(refit_gap, float(np.abs(again["epoch_logits"][-1].astype(np.float32)
+                                                    - fits[k]["epoch_logits"][epochs - 1].astype(np.float32)).max()))
+            stored[f"fold{k}_ref_logits"], stored[f"fold{k}_ref_feats"] = outputs(again["model"], cfg, tr, landmarks)
+            stored[f"fold{k}_ref_y"] = labels(tr)
+            stored[f"fold{k}_held_logits"], stored[f"fold{k}_held_feats"] = outputs(again["model"], cfg, ev, landmarks)
+            stored[f"fold{k}_held_y"] = labels(ev)
+            # what a model trained on three of the signers says about the unseen signers' clips
+            stored[f"fold{k}_known_logits"], stored[f"fold{k}_known_feats"] = outputs(again["model"], cfg, test_known, landmarks)
+            stored[f"fold{k}_withheld_logits"], stored[f"fold{k}_withheld_feats"] = outputs(again["model"], cfg, test_withheld, landmarks)
+
         fit = train.fit(cfg, dev_rows, test_known, landmarks, label_map, args.seed, epochs=epochs, track=False,
                         return_model=True, outliers=outliers)
-        y = np.array([label_map[r["class_idx"]] for r in test_known])
+        y = labels(test_known)
         correct = fit["logits"].argmax(1) == y
         conf_known = confidence(fit["epoch_logits"][-1], n_known)
-        conf_withheld = confidence(train.predict_rows(fit["model"], cfg, test_withheld, landmarks), n_known)
+        stored["ref_logits"], stored["ref_feats"] = outputs(fit["model"], cfg, dev_rows, landmarks)
+        stored["known_logits"], stored["known_feats"] = outputs(fit["model"], cfg, test_known, landmarks)
+        stored["withheld_logits"], stored["withheld_feats"] = outputs(fit["model"], cfg, test_withheld, landmarks)
+        conf_withheld = confidence(stored["withheld_logits"], n_known)
+        np.savez_compressed(out / "outputs.npz", run_id=identity["id"], n_known=n_known, train_signers=np.array(dev),
+                            ref_y=labels(dev_rows), ref_signer=np.array([r["signer_id"] for r in dev_rows]),
+                            known_y=y, known_signer=np.array([r["signer_id"] for r in test_known]),
+                            known_clip_ids=np.array([r["clip_id"] for r in test_known]),
+                            withheld_class=np.array([r["class_idx"] for r in test_withheld]),
+                            withheld_signer=np.array([r["signer_id"] for r in test_withheld]),
+                            withheld_clip_ids=np.array([r["clip_id"] for r in test_withheld]), **stored)
 
         result = {"run_id": identity["id"], "seed": args.seed, "draw": i, "holdout": args.holdout, "train_signers": dev,
                   "unseen_signers": len(all_signers) - len(dev), "known_clips": len(y), "withheld_clips": len(conf_withheld),
                   "selected_epochs": epochs, "known_top1": float(correct.mean()), "auroc": auroc(conf_known, conf_withheld),
-                  "trained": bool(fit["trained"]), "thresholds": {}}
+                  "trained": bool(fit["trained"]), "refit_gap": refit_gap, "thresholds": {}}
         for share in ACCEPT:
             thr = float(np.quantile(oof_conf, 1 - share))
             keep = conf_known >= thr
@@ -105,8 +216,52 @@ def run(args):
               f"({100 * t['accuracy_on_accepted']:.1f}% correct), declines {100 * t['withheld_declined']:.1f}% of withheld-class clips", flush=True)
 
 
-def report(name):
-    results = [json.loads(p.read_text()) for p in (paths.RUNS / name / "autsl-openset").glob("*/seed*/draw*_holdout*/result.json")]
+def compare_scores(files):
+    """Every score in SCORES on the stored outputs of the given runs."""
+    rows = {s: [] for s in SCORES}
+    extra = []
+    for f in files:
+        z = np.load(f)
+        n = int(z["n_known"])
+        known = familiarity(z["known_logits"], z["known_feats"], z["ref_feats"], z["ref_y"], n)
+        withheld = familiarity(z["withheld_logits"], z["withheld_feats"], z["ref_feats"], z["ref_y"], n)
+        held = [familiarity(z[f"fold{k}_held_logits"], z[f"fold{k}_held_feats"], z[f"fold{k}_ref_feats"], z[f"fold{k}_ref_y"], n)
+                for k in range(4)]
+        correct = z["known_logits"][:, :n].argmax(axis=1) == z["known_y"]
+        for s in SCORES:
+            thr = np.quantile(np.concatenate([h[s] for h in held]), 0.10)       # accepts 90% of out-of-fold clips
+            keep = known[s] >= thr
+            oracle = np.quantile(known[s], 0.10)                               # accepts 90% of the unseen signers' known clips
+            rows[s].append((auroc(known[s], withheld[s]), keep.mean(), correct[keep].mean() if keep.any() else np.nan,
+                            (withheld[s] < thr).mean(), (withheld[s] < oracle).mean()))
+
+        def mean_prob(part):   # the refit model and the four models that each lack one training signer
+            p = [np.exp(lg - lg.max(axis=1, keepdims=True)) for lg in
+                 [z[f"{part}_logits"].astype(np.float64)] + [z[f"fold{k}_{part}_logits"].astype(np.float64) for k in range(4)]]
+            return np.mean([(q / q.sum(axis=1, keepdims=True))[:, :n] for q in p], axis=0)
+
+        pk, pw = mean_prob("known"), mean_prob("withheld")
+        extra.append((auroc(pk.max(axis=1), pw.max(axis=1)), (pk.argmax(axis=1) == z["known_y"]).mean(),
+                      (pw.max(axis=1) < np.quantile(pk.max(axis=1), 0.10)).mean()))
+    base = np.array(rows[SCORES[0]])
+    print(f"  scores compared on {len(files)} runs with stored outputs. Threshold: accepts 90% of out-of-fold clips of the training signers.")
+    print("  score                                              AUROC   runs above    known     correct among   withheld   withheld declined if 90% of the")
+    print("                                                             the first     accepted  accepted        declined   unseen signers' known clips pass")
+    for s in SCORES:
+        r = np.array(rows[s])
+        print(f"    {s:48s} {r[:, 0].mean():.3f}   {int((r[:, 0] > base[:, 0]).sum()):2d} of {len(r):2d}    {100 * r[:, 1].mean():5.1f}%    "
+              f"{100 * np.nanmean(r[:, 2]):5.1f}%          {100 * r[:, 3].mean():5.1f}%     {100 * r[:, 4].mean():5.1f}%")
+    e = np.array(extra)
+    print(f"    {'highest mean probability of five models*':48s} {e[:, 0].mean():.3f}   {int((e[:, 0] > base[:, 0]).sum()):2d} of {len(e):2d}"
+          f"                                                 {100 * e[:, 2].mean():5.1f}%")
+    print(f"    * the refit model averaged with the four models that each lack one training signer; known top-1 {100 * e[:, 1].mean():.1f}%."
+          " No out-of-fold threshold exists for it.")
+
+
+def report(name, holdouts=None):
+    found = sorted((paths.RUNS / name / "autsl-openset").glob("*/seed*/draw*_holdout*/result.json"))
+    found = [p for p in found if holdouts is None or int(p.parent.name.split("holdout")[1]) in holdouts]
+    results = [json.loads(p.read_text()) for p in found]
     if not results:
         sys.exit(f"{name}: no open-set results")
     print(f"{name}: {len(results)} runs ({len({r['draw'] for r in results})} draws x {len({r['holdout'] for r in results})} withheld sets)")
@@ -118,6 +273,11 @@ def report(name):
         t = [r["thresholds"][str(share)] for r in results]
         print(f"    {100 * share:.0f}%                                                    {100 * np.mean([x['known_accepted'] for x in t]):5.1f}%"
               f"                 {100 * np.nanmean([x['accuracy_on_accepted'] for x in t]):5.1f}%                  {100 * np.mean([x['withheld_declined'] for x in t]):5.1f}%")
+    stored = [p.parent / "outputs.npz" for p in found if (p.parent / "outputs.npz").exists()]
+    if stored:
+        gaps = [r["refit_gap"] for r in results if "refit_gap" in r]
+        print(f"  largest logit difference between a tracked inner run and its repeat: {max(gaps):.3f}")
+        compare_scores(stored)
 
 
 def main():
@@ -128,9 +288,10 @@ def main():
     ap.add_argument("--holdout", type=int, default=0, choices=range(10), help="which tenth of the classes to withhold")
     ap.add_argument("--clips-per-signer", type=int, default=6)
     ap.add_argument("--report", metavar="CONFIG_NAME", help="summarise finished runs of a configuration and exit")
+    ap.add_argument("--holdouts", type=int, nargs="+", help="with --report: only runs with these withheld sets")
     args = ap.parse_args()
     if args.report:
-        report(args.report)
+        report(args.report, args.holdouts)
     elif args.config and args.draws:
         run(args)
     else:

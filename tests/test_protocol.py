@@ -227,3 +227,30 @@ def test_urgency_metrics_separate_wrong_emergency_from_success():
     assert acc["a"][1] == 5 and acc["b"][1] == 3
     assert analysis.error_locality(pred, y, groups) == pytest.approx(1 / 3)   # of 3 errors, one stays in its group
     assert analysis.confusion_pairs(pred, y, top=1)[0][2] == 1
+
+
+def test_familiarity_scores_rank_a_new_cluster_below_known_ones():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import run_openset as ro
+    rng = np.random.default_rng(0)
+    centres = rng.normal(size=(6, 16)) * 4
+    ref_y = np.repeat(np.arange(5), 30)
+    ref = centres[ref_y] + rng.normal(size=(150, 16))
+    known_y = np.repeat(np.arange(5), 20)
+    known = centres[known_y] + rng.normal(size=(100, 16))
+    new = centres[5] + rng.normal(size=(40, 16))            # a class the reference set does not contain
+    head = centres[:5]                                      # a linear layer that scores each known class
+    a = ro.familiarity(known @ head.T, known, ref, ref_y, 5)
+    b = ro.familiarity(new @ head.T, new, ref, ref_y, 5)
+    assert set(a) == set(ro.SCORES)
+    for name in ro.SCORES[3:]:                              # the feature-based scores
+        assert ro.auroc(a[name], b[name]) > 0.95, name
+    assert ro.auroc(np.array([2.0, 3.0]), np.array([0.0, 1.0])) == 1.0 and ro.auroc(np.array([0.0]), np.array([1.0])) == 0.0
+
+    x = rng.normal(size=(200, 12)) @ rng.normal(size=(12, 12))
+    x -= x.mean(axis=0)
+    lw = pytest.importorskip("sklearn.covariance")
+    assert np.allclose(ro.shrunk_covariance(x), lw.ledoit_wolf(x, assume_centered=True)[0], atol=1e-8)
+    assert np.all(np.linalg.eigvalsh(ro.shrunk_covariance(np.ones((5, 3)) * rng.normal(size=(5, 1)))) > 0)   # rank one, still invertible
