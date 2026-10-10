@@ -88,7 +88,9 @@ folder after `source slurm/site.sh`.
    configuration. The `init_from` values in `configs/` name encoders that are not distributed
    with this repository.
 7. `scripts/summarize.py`, `scripts/summarize_fewsigner.py`, `scripts/fuse_fewsigner.py`
-   and `scripts/inner_report.py` report results.
+   and `scripts/inner_report.py` report results. `scripts/analyze_errors.py` breaks the
+   errors down by sign type and clinical domain and reports how urgent symptoms are handled;
+   it needs a table of class attributes, `metadata/glosses.tsv`, which is not distributed.
 
 ## Evaluation rules built into the code
 

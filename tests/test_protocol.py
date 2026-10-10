@@ -206,3 +206,24 @@ def test_outlier_slots_return_out_of_vocabulary_clips_with_the_extra_label():
     assert len(mixed) == 11
     assert [mixed[i][1] for i in range(6)] == [0, 1, 2, 0, 1, 2]
     assert all(mixed[i][1] == 3 and mixed[i][0].shape == (32, keypoints.TOKEN_DIM["rtmw"]) for i in range(6, 11))
+
+
+def test_urgency_metrics_separate_wrong_emergency_from_success():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import analyze_errors as analysis
+    urgent = [True, True, False, False]            # classes 0 and 1 are urgent
+    y = np.array([0, 0, 0, 0, 1, 2, 2, 3])
+    pred = np.array([0, 0, 1, 2, 1, 2, 0, 3])      # one urgent -> other urgent, one urgent -> non-urgent, one false alarm
+    m = analysis.urgency_metrics(pred, y, urgent)
+    assert m["urgent_clips"] == 5
+    assert m["exact_recall"] == pytest.approx(3 / 5) and m["wrong_urgent"] == pytest.approx(1 / 5)
+    assert m["missed"] == pytest.approx(1 / 5) and m["kept_urgent"] == pytest.approx(4 / 5)
+    assert m["false_alarm"] == pytest.approx(1 / 3) and m["precision"] == pytest.approx(4 / 5)
+    assert m["exact_recall"] + m["wrong_urgent"] + m["missed"] == pytest.approx(1.0)
+    groups = ["a", "a", "b", "b"]
+    acc = analysis.group_accuracy(pred, y, np.array([0, 0, 0, 0, 1, 1, 1, 1]), groups)
+    assert acc["a"][1] == 5 and acc["b"][1] == 3
+    assert analysis.error_locality(pred, y, groups) == pytest.approx(1 / 3)   # of 3 errors, one stays in its group
+    assert analysis.confusion_pairs(pred, y, top=1)[0][2] == 1
