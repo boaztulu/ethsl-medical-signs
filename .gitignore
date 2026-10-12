@@ -12,6 +12,13 @@
 !scripts/*.py
 !tests/*.py
 !slurm/*.sbatch
+!webapp/*.py
+!webapp/static/
+!webapp/static/*.html
+!webapp/static/*.js
+!webapp/static/*.css
+!docs/
+!docs/webapp.png
 !slurm/site.example.sh
 !env/create_envs.sh
 !env/requirements-*.txt

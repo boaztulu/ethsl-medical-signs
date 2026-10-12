@@ -4,7 +4,8 @@
     python scripts/check_repo.py --all    checks every tracked file (this is what the CI job runs)
 
 The content examined is what Git holds in its index, not the copy on disk. A file passes only if
-  * its type is on the allow-list below (source, configuration, job scripts, documentation);
+  * its type is on the allow-list below (source, configuration, job scripts, documentation,
+    the web app's page files);
   * it is a regular file (no symbolic links) of at most 300 kB;
   * its path and its content are plain ASCII (dataset annotations are not);
   * it contains nothing shaped like a credential, an e-mail address or an absolute path into
@@ -13,6 +14,9 @@ The content examined is what Git holds in its index, not the copy on disk. A fil
     line. That file is deliberately not tracked: put there whatever must not leave the
     machine (user names, account names, storage locations). Without it this rule is skipped
     and the script says so.
+One picture is allowed by name: docs/webapp.png, a screenshot of the web app. Its content
+cannot be checked here, so whoever replaces it must look at it first: it may show drawings
+of keypoints and numbers, never a frame of a recording.
 """
 import re
 import subprocess
@@ -20,8 +24,9 @@ import sys
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-ALLOWED_SUFFIXES = {".py", ".yaml", ".yml", ".sh", ".sbatch", ".md"}
+ALLOWED_SUFFIXES = {".py", ".yaml", ".yml", ".sh", ".sbatch", ".md", ".html", ".js", ".css"}
 ALLOWED_FILES = {".gitignore", "LICENSE", "hooks/pre-commit"}
+PICTURES = {"docs/webapp.png": 1_500_000}     # the only binary files, by exact name, with their size limits
 MAX_BYTES = 300_000
 CREDENTIAL = re.compile(
     r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{30,}|"
@@ -38,7 +43,7 @@ def git(*args):
 
 def allowed_type(name):
     path = PurePosixPath(name)
-    return name in ALLOWED_FILES or path.suffix in ALLOWED_SUFFIXES or (
+    return name in ALLOWED_FILES or name in PICTURES or path.suffix in ALLOWED_SUFFIXES or (
         path.parent.as_posix() == "env" and path.name.startswith("requirements-") and path.suffix == ".txt")
 
 
@@ -61,6 +66,10 @@ def main():
             problems.append(f"{shown}: not a regular file (mode {mode})")
             continue
         blob = git("show", ":" + name)
+        if name in PICTURES:
+            if not blob.startswith(b"\x89PNG\r\n\x1a\n") or len(blob) > PICTURES[name]:
+                problems.append(f"{shown}: not a PNG picture of at most {PICTURES[name]} bytes")
+            continue
         if len(blob) > MAX_BYTES:
             problems.append(f"{shown}: {len(blob)} bytes is too large for a code file")
         try:

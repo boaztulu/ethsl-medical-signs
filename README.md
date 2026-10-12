@@ -96,6 +96,38 @@ folder after `source slurm/site.sh`.
    errors down by sign type and clinical domain and reports how urgent symptoms are handled;
    it needs a table of class attributes, `metadata/glosses.tsv`, which is not distributed.
 
+## Web app
+
+`webapp/server.py` serves one page for trying the trained models:
+
+- a table of every model's accuracy on signers it was not trained on;
+- a test of any single clip, answered by each model's copy that never saw that clip's
+  signer, next to a drawing of the keypoints the models receive;
+- the full held-out test of a model, run on request, with its confusion matrix;
+- an upload form for your own video of one sign.
+
+![The web app after a full held-out test](docs/webapp.png)
+
+The picture shows a drawing of keypoints and numbers, no frame of a recording. Its numbers
+are preliminary: 13 of the 100 signs, five signers.
+
+To use it:
+
+1. Save the models. The pipeline keeps predictions, not weights, so
+   `scripts/export_serving.py --config configs/<name>.yaml` trains the fold models of a
+   finished, registered run again and stores them (`slurm/export_serving.sbatch` does this
+   as a job). It reports whether each saved model repeats the stored run exactly.
+2. Start the server: `python webapp/server.py` on your own machine, or
+   `sbatch slurm/webapp.sbatch` on a cluster.
+3. Open the address the server writes to `logs/webapp_address.txt`. The address contains an
+   access token, because the page can show the recordings; the file is readable only by you.
+   On a cluster the file also gives the SSH tunnel command to run on your own computer
+   first. Open the address in a browser only: on a shared machine other users can see the
+   arguments of running programs, so never paste it into a command there.
+
+Everything is the standard library plus what the pipeline already needs; the page loads
+nothing from other sites.
+
 ## Evaluation rules built into the code
 
 - The unit of inference is the signer. The primary number is the mean of per-signer accuracy,

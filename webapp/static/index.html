@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign recognition test bench</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="brand">
+      <div class="mark" aria-hidden="true"></div>
+      <div>
+        <h1>Sign recognition test bench</h1>
+        <p class="sub">Ethiopian Sign Language, medical vocabulary: every model tested on signers it never saw</p>
+      </div>
+    </div>
+    <div class="facts" id="facts"></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="panel" id="results">
+    <div class="head">
+      <h2>Models</h2>
+      <p>Accuracy on a signer the model was not trained on. Each model is trained once per signer, without that signer, and tested on that signer's clips. Select a row to test that model below.</p>
+    </div>
+    <div class="table" id="models"></div>
+    <p class="foot" id="models-note"></p>
+  </section>
+
+  <section class="panel" id="clip">
+    <div class="head">
+      <h2>Test one clip</h2>
+      <p>Pick a recording. Each model answers with its copy that never saw this signer, so this is a held-out test, run now.</p>
+    </div>
+    <div class="two">
+      <div class="stage">
+        <div class="controls">
+          <label>Signer <select id="pick-signer"></select></label>
+          <label>Sign <select id="pick-class"></select></label>
+          <label>Take <select id="pick-clip"></select></label>
+          <button id="random" class="ghost" type="button">Random clip</button>
+        </div>
+        <div class="screen">
+          <canvas id="skeleton" width="640" height="480"></canvas>
+          <video id="video" class="hidden" controls loop muted playsinline></video>
+        </div>
+        <div class="under">
+          <div id="clip-facts" class="clip-facts"></div>
+          <div class="buttons">
+            <button id="play" class="ghost" type="button">Pause</button>
+            <button id="toggle-video" class="ghost" type="button">Show video</button>
+          </div>
+        </div>
+        <p class="foot">The drawing is what the keypoint models receive: body, hands and face points found in each frame. The video itself stays on the server unless you press Show video.</p>
+      </div>
+      <div class="answers">
+        <div class="truth" id="truth"></div>
+        <div id="predictions" class="cards"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="full">
+    <div class="head">
+      <h2>Full held-out test</h2>
+      <p>Runs every clip through the selected model, each signer's clips with the copy trained without that signer, and counts the answers.</p>
+    </div>
+    <div class="controls">
+      <label>Model <select id="full-model"></select></label>
+      <button id="run-full" type="button">Run the full test</button>
+      <span id="full-status" class="status"></span>
+    </div>
+    <div class="two wide-left hidden" id="full-out">
+      <div>
+        <div class="score" id="full-score"></div>
+        <div class="table small" id="full-table"></div>
+        <div id="full-errors" class="errors"></div>
+      </div>
+      <div>
+        <h3>Where the answers went</h3>
+        <p class="foot">Rows: the sign shown. Columns: the model's answer. A darker cell off the diagonal is a frequent confusion.</p>
+        <div id="confusion" class="matrix"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="own">
+    <div class="head">
+      <h2>Your own video</h2>
+      <p>Upload a short video of one sign from the list above. Keypoints are extracted on the server, each model answers with the average of its saved copies, and the file is deleted as soon as it has been analysed. For a person in the dataset this is not a held-out test.</p>
+    </div>
+    <div class="controls">
+      <input type="file" id="file" accept="video/*">
+      <button id="send" type="button" disabled>Analyse the video</button>
+      <span id="upload-status" class="status"></span>
+    </div>
+    <div class="two hidden" id="upload-out">
+      <div class="stage"><div class="screen"><canvas id="upload-skeleton" width="640" height="480"></canvas></div></div>
+      <div class="answers"><div id="upload-predictions" class="cards"></div></div>
+    </div>
+  </section>
+
+  <footer class="notes" id="notes"></footer>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
