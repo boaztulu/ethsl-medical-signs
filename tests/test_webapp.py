@@ -3,6 +3,7 @@ import http.client
 import json
 import socket
 import threading
+import types
 
 import numpy as np
 import pytest
@@ -10,9 +11,12 @@ import pytest
 from webapp import server
 
 
+RECORDING = bytes(range(200))
+
+
 class FakeBench:
     clips = {"7": {"rel_path": "x.mp4"}}
-    video = False                       # as with --no-video: the recordings are not served at all
+    video = True
 
     def overview(self):
         return {"value": float("nan")}
@@ -22,8 +26,10 @@ class FakeBench:
 
 
 @pytest.fixture()
-def running():
+def running(tmp_path):
+    (tmp_path / "x.mp4").write_bytes(RECORDING)
     server.Handler.bench, server.Handler.token = FakeBench(), "secret-token"
+    server.Handler.bench.spec = types.SimpleNamespace(video_root=tmp_path)
     httpd = server.Server(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield httpd.server_address[1]
@@ -77,10 +83,30 @@ def test_only_files_of_the_static_folder_are_served(running):
         assert ask(running, "GET", path, ok)[0].status == 404, path
 
 
-def test_recordings_can_be_switched_off(running):
+def test_a_recording_is_served_whole_or_in_part_for_a_known_clip_only(running):
+    ok = {"Cookie": "ethsl_session=secret-token"}
+    response, data = ask(running, "GET", "/api/clip/7/video", ok)
+    assert response.status == 200 and data == RECORDING and response.getheader("Content-Type") == "video/mp4"
+    response, data = ask(running, "GET", "/api/clip/7/video", {**ok, "Range": "bytes=10-19"})
+    assert response.status == 206 and data == RECORDING[10:20] and response.getheader("Content-Range") == "bytes 10-19/200"
+    response, data = ask(running, "GET", "/api/clip/7/video", {**ok, "Range": "bytes=-5"})
+    assert response.status == 206 and data == RECORDING[-5:]
+    assert ask(running, "GET", "/api/clip/7/video", {**ok, "Range": "bytes=500-"})[0].status == 416
+    assert ask(running, "GET", "/api/clip/8/video", ok)[0].status == 404       # not a clip of the list
+
+
+def test_recordings_can_be_switched_off(running, monkeypatch):
+    monkeypatch.setattr(server.Handler.bench, "video", False)                  # as with --no-video
     ok = {"Cookie": "ethsl_session=secret-token"}
     assert ask(running, "GET", "/api/clip/7/video", ok)[0].status == 404       # a known clip, but video is off
     assert ask(running, "HEAD", "/api/clip/7/video", ok)[0].status == 404
+
+
+def test_the_time_limit_refuses_values_that_mean_never_or_at_once():
+    assert server.alarm_seconds(60) == 3600 and server.alarm_seconds(0.1) == 6
+    for bad in (0, -1, float("nan"), float("inf"), 1e9):
+        with pytest.raises(ValueError):
+            server.alarm_seconds(bad)
 
 
 def test_requests_from_another_site_are_refused(running):

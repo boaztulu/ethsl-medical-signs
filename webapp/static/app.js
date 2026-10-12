@@ -57,12 +57,14 @@ function api(path, body, raw) {
     options = { method: "POST", body: raw ? body : JSON.stringify(body),
                 headers: { "Content-Type": raw ? "application/octet-stream" : "application/json" } };
   }
+  // A server that has stopped shows up in two ways: no answer at all, or (behind a relay) an answer that is not ours.
+  var closed = " (this test page has probably been closed)";
   return fetch(path, options).then(function (response) {
-    return response.json().catch(function () { return { error: "the server sent no readable answer" }; }).then(function (answer) {
+    return response.json().then(function (answer) {
       if (!response.ok) throw new Error(answer.error || response.statusText);
       return answer;
-    });
-  });
+    }, function () { throw new Error("the server sent no readable answer" + closed); });
+  }, function () { throw new Error("the server does not answer any more" + closed); });
 }
 
 // ---- results table -------------------------------------------------------------------------
@@ -78,7 +80,7 @@ function renderIntro() {
 }
 
 function renderModels() {
-  var o = state.overview, table = $("models"), marked = [];
+  var o = state.overview, table = $("models"), marked = [], copiesOnly = false;
   table.textContent = "";
   var titles = [["", ""], ["Model", ""], ["Unseen signers", "num"]];
   o.signers.forEach(function (s) { titles.push([s.label.replace("Signer ", "S"), "num"]); });
@@ -112,6 +114,10 @@ function renderModels() {
     var acc = cell(tr, "", "num");
     acc.appendChild(el("b", "", pct(main)));
     if (failed) acc.appendChild(el("div", "bad", "did not train"));
+    if (!fromStored && m.copies) {
+      copiesOnly = true;
+      acc.appendChild(el("div", "small", "saved copies only (" + m.folds.length + " of " + o.signers.length + ")"));
+    }
 
     o.signers.forEach(function (s) {
       var v = fromStored ? m.stored.per_signer[s.id] : (m.saved[s.id] ? m.saved[s.id].accuracy : null);
@@ -121,7 +127,8 @@ function renderModels() {
     cell(tr, m.stored ? pct(m.stored.top3) : "-", "num");
     var split = m.stored ? m.stored.random_split : null;
     if (split !== null && split !== undefined) {
-      cell(tr, pct(split) + " (+" + (100 * (split - m.stored.accuracy)).toFixed(1) + ")", "num");
+      var gap = 100 * (split - m.stored.accuracy);
+      cell(tr, pct(split) + " (" + (gap >= 0 ? "+" : "") + gap.toFixed(1) + ")", "num");
     } else {
       cell(tr, "-", "num");
     }
@@ -145,6 +152,7 @@ function renderModels() {
     + "Random split: the same model scored with all signers mixed into training and test, which is how earlier work on this language was "
     + "scored; in brackets how many points that is higher. Saved copy: the copies used in sections 2 to 4 below, one training run (seed "
     + o.dataset.seed + "); unless marked they give exactly the answers of the stored run with that seed."
+    + (copiesOnly ? " A row marked \"saved copies only\" has no stored training runs: its figures come from the saved copies alone, one training run." : "")
     + (marked.length ? " * These copies did not repeat their stored run exactly: " + marked.join("; ") + "." : "");
 }
 
@@ -329,6 +337,7 @@ function showVideo(on) {
   video.classList.toggle("hidden", !on);
   $("toggle-video").textContent = on ? "Show drawing" : "Show video";
   $("play").classList.toggle("hidden", on);         // the video has its own controls
+  if (!state.overview.video) return;                // nothing to load or stop when recordings are not served
   if (on && state.clip) {
     video.src = "/api/clip/" + encodeURIComponent(state.clip.id) + "/video";
     video.play().catch(function () {});
@@ -389,7 +398,7 @@ function runFull() {
   var total = [];
   for (var r = 0; r < n; r++) { total.push([]); for (var c = 0; c < n; c++) total[r].push(0); }
   var missing = state.overview.signers.filter(function (s) { return model.folds.indexOf(s.id) < 0; }).map(function (s) { return s.label; });
-  var parts = [], time = 0;
+  var parts = [], time = 0, broken = false;
 
   function draw() {
     var table = $("full-table");
@@ -408,7 +417,11 @@ function runFull() {
     if (parts.length) {
       var clips = parts.reduce(function (a, p) { return a + p.clips; }, 0), right = parts.reduce(function (a, p) { return a + p.correct; }, 0);
       var counted = right + " of " + clips + " clips correct, computed just now in " + (time / 1000).toFixed(1) + " s";
-      if (missing.length) {
+      if (broken) {
+        score.appendChild(el("b", "bad", "Incomplete: "));
+        score.appendChild(document.createTextNode(model.label + ", the test stopped after " + parts.length + " of " + state.overview.signers.length
+          + " signers; " + counted + ". This is not the full result."));
+      } else if (missing.length) {
         score.appendChild(el("b", "bad", "Incomplete: "));
         score.appendChild(document.createTextNode(model.label + ", " + parts.length + " of " + state.overview.signers.length
           + " signers tested (no saved copy yet for " + missing.join(", ") + "); " + counted + ". This is not the full result."));
@@ -452,6 +465,8 @@ function runFull() {
       next();
     }).catch(function (e) {
       if (mine !== state.testing) return;
+      broken = true;
+      draw();
       status.textContent = "stopped: " + e.message;
       button.disabled = false;
     });
@@ -507,6 +522,7 @@ function start(overview, clips) {
   state.clips = clips;
   var o = overview, served = servedModels();
   state.model = served.length ? served[0].name : null;
+  $("content").classList.remove("hidden");
   renderIntro();
   renderModels();
 
@@ -522,10 +538,9 @@ function start(overview, clips) {
     var p = state.players.clip;
     if (p) { p.playing = !p.playing; $("play").textContent = p.playing ? "Pause" : "Play"; }
   });
-  if (o.video) {
+  if (o.video) {                                     // the button stays hidden when recordings are not served
+    $("toggle-video").classList.remove("hidden");
     $("toggle-video").addEventListener("click", function () { showVideo($("video").classList.contains("hidden")); });
-  } else {
-    $("toggle-video").classList.add("hidden");       // recordings are not served in this mode
   }
   $("full-model").addEventListener("change", function () { selectModel($("full-model").value); });
   $("run-full").addEventListener("click", runFull);

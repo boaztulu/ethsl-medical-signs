@@ -587,6 +587,13 @@ class Server(ThreadingHTTPServer):
             sys.stderr.write(f"a request failed: {printable(kind.__name__ if kind else 'unknown error')}\n")
 
 
+def alarm_seconds(minutes):
+    """Whole seconds after which the server stops; refuses values that would mean never, at once, or nonsense."""
+    if not (1 / 60 <= minutes <= 30_000_000):         # not-a-number fails this comparison as well
+        raise ValueError("--minutes must be a positive number of minutes")
+    return int(round(minutes * 60))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1", help="address to listen on; 0.0.0.0 inside a cluster job, so that the login node can reach it")
@@ -598,6 +605,10 @@ def main():
     ap.add_argument("--no-video", action="store_true", help="never serve the recordings, only keypoint drawings")
     ap.add_argument("--minutes", type=float, help="stop by itself after this many minutes")
     args = ap.parse_args()
+    try:
+        stop_after = alarm_seconds(args.minutes) if args.minutes is not None else None
+    except ValueError as e:
+        ap.error(str(e))
     address_file = paths.LOGS / Path(args.address_file).name
 
     torch.set_num_threads(args.threads)
@@ -623,21 +634,26 @@ def main():
         f.write("\n".join(lines) + "\n")
     served = Handler.bench.served
     print(f"serving {len(served)} configurations ({sum(len(v) for v in served.values())} saved models), {len(Handler.bench.clips)} clips, "
-          f"{len(Handler.bench.classes)} classes; the address is in {address_file.name} in the logs folder", flush=True)
+          f"{len(Handler.bench.classes)} classes; the address is in {address_file.name} in the logs folder"
+          + (f"; stops by itself after {stop_after} seconds" if stop_after else ""), flush=True)
     threading.Thread(target=Handler.bench.warm_up, daemon=True).start()
 
     def stop(*_):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)                  # a cancelled job should also remove its address file
-    if args.minutes:
+    if stop_after:
         signal.signal(signal.SIGALRM, stop)
-        signal.alarm(max(1, int(args.minutes * 60)))
+        signal.alarm(stop_after)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         address_file.unlink(missing_ok=True)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGALRM, signal.SIG_IGN)
+        server.socket.close()                            # no new requests
+        Handler.bench.lock.acquire(timeout=60)           # a model that is running finishes first: leaving in the middle of it aborts the process
 
 
 if __name__ == "__main__":

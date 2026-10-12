@@ -23,7 +23,7 @@ th { background: #ececec; }
 td.num, th.num { text-align: right; white-space: nowrap; }
 tr.selected td { background: #fff8d6; }
 tr.pick { cursor: pointer; }
-td .desc { font-size: 12.5px; color: #555; max-width: 330px; }
+td .desc { font-size: 12.5px; color: #555; min-width: 230px; max-width: 330px; }
 .scroll { overflow-x: auto; }
 
 select, button, input { font-size: 14px; font-family: inherit; }
@@ -51,5 +51,8 @@ canvas, video { border: 1px solid #888; background: #fff; display: block; width:
 @media (max-width: 600px) {
   #page { padding: 12px 8px 30px; }
   th, td { padding: 3px 5px; font-size: 13px; }
+  td .desc { min-width: 190px; }
+  #confusion td, #confusion th { padding: 2px; }
+  #confusion th.row { max-width: 130px; }
   canvas, video { width: 100%; height: auto; aspect-ratio: 40 / 33; }
 }

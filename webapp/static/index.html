@@ -12,6 +12,7 @@
 <h1>Ethiopian Sign Language recognition: medical signs</h1>
 <p id="intro">Test page for the trained models.</p>
 <p id="preliminary" class="warn hidden"></p>
+<div id="content" class="hidden">
 
 <h2>1. Results</h2>
 <p>Accuracy on signers the model did not see in training. Every model is trained once per signer, with that signer left out, and then tested on that signer's clips.</p>
@@ -32,7 +33,7 @@
     <video id="video" class="hidden" controls loop muted playsinline></video>
     <p>
       <button id="play" type="button">Pause</button>
-      <button id="toggle-video" type="button">Show video</button>
+      <button id="toggle-video" type="button" class="hidden">Show video</button>
     </p>
     <p class="small" id="clip-facts"></p>
     <p class="small">The drawing shows the keypoints (body, hands, face) that the keypoint models get as input.</p>
@@ -79,6 +80,7 @@
 
 <hr>
 <div id="notes" class="small"></div>
+</div>
 
 </div>
 <script src="/static/app.js"></script>
