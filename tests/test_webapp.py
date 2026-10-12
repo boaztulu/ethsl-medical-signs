@@ -12,6 +12,7 @@ from webapp import server
 
 class FakeBench:
     clips = {"7": {"rel_path": "x.mp4"}}
+    video = False                       # as with --no-video: the recordings are not served at all
 
     def overview(self):
         return {"value": float("nan")}
@@ -74,6 +75,12 @@ def test_only_files_of_the_static_folder_are_served(running):
     for path in ("/static/../server.py", "/static/%2e%2e/server.py", "/static//etc/passwd", "/static/nothing.js", "/server.py",
                  "/api/clip/unknown/video", "/api/clip/../7/video"):
         assert ask(running, "GET", path, ok)[0].status == 404, path
+
+
+def test_recordings_can_be_switched_off(running):
+    ok = {"Cookie": "ethsl_session=secret-token"}
+    assert ask(running, "GET", "/api/clip/7/video", ok)[0].status == 404       # a known clip, but video is off
+    assert ask(running, "HEAD", "/api/clip/7/video", ok)[0].status == 404
 
 
 def test_requests_from_another_site_are_refused(running):

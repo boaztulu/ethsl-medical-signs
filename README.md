@@ -125,6 +125,10 @@ To use it:
    first. Open the address in a browser only: on a shared machine other users can see the
    arguments of running programs, so never paste it into a command there.
 
+Two options are useful when the page is shown to other people: `--no-video` never serves
+the recordings (the page then has keypoint drawings only), and `--minutes N` makes the server
+stop by itself, for example `sbatch --time=01:10:00 slurm/webapp.sbatch --minutes 60`.
+
 Everything is the standard library plus what the pipeline already needs; the page loads
 nothing from other sites.
 

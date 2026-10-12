@@ -1,6 +1,6 @@
 """Web app: try the trained models on held-out clips and compare their results.
 
-    python webapp/server.py [--host 127.0.0.1] [--port 0] [--tag v0.1] [--seed 0] [--threads 4]
+    python webapp/server.py [--host 127.0.0.1] [--port 0] [--tag v0.1] [--seed 0] [--threads 4] [--no-video] [--minutes N]
 
 One page (webapp/static) and a small JSON interface, written with the standard library only.
 It serves the models saved by scripts/export_serving.py: for every configuration one model
@@ -15,6 +15,10 @@ never written to the job log. Do not paste the address into a command on a share
 other users can see the arguments of running programs.
 On a cluster, run the server inside a job (slurm/webapp.sbatch) and reach it through an SSH
 tunnel; the address file gives the command.
+
+--no-video switches the recordings off altogether: the page then shows keypoint drawings only,
+which is the right setting when the page is shown to an audience. --minutes N makes the server
+stop by itself after N minutes.
 """
 import argparse
 import collections
@@ -141,8 +145,8 @@ def copies_summary(folds_, stored, seed):
 class Bench:
     """Everything the page needs: clips, features, saved models and stored results."""
 
-    def __init__(self, tag, seed, threads):
-        self.tag, self.seed, self.threads = tag, seed, threads
+    def __init__(self, tag, seed, threads, video=True):
+        self.tag, self.seed, self.threads, self.video = tag, seed, threads, video
         self.spec = datasets.ETHSL
         self.lock = threading.Lock()            # one inference at a time
         self.served = {}                        # configuration -> {held-out signer: description of the saved model}
@@ -247,7 +251,7 @@ class Bench:
                             "chance": 1 / len(self.classes), "seed": self.seed, "classes_annotated": self.classes_annotated},
                 "classes": self.class_info,
                 "signers": [{"id": s, "label": f"Signer {i + 1}", "clips": signer_clips[s]} for i, s in enumerate(sorted(signer_clips))],
-                "models": listed, "upload": {"max_megabytes": MAX_UPLOAD // 2 ** 20}}
+                "models": listed, "video": self.video, "upload": {"max_megabytes": MAX_UPLOAD // 2 ** 20}}
 
     def warm_up(self):
         """Load every saved model and its features once, so that the first request is not slow."""
@@ -510,7 +514,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[:2] == ["api", "clip"] and parts[2] in self.bench.clips:
                 if parts[3] == "skeleton":
                     return self.json(self.bench.clip_skeleton(parts[2]))
-                if parts[3] == "video":
+                if parts[3] == "video" and self.bench.video:
                     return self.video(self.bench.spec.video_root / self.bench.clips[parts[2]]["rel_path"])
             return self.fail(HTTPStatus.NOT_FOUND, "no such page")
         except Exception as e:                       # never let a request take the server down
@@ -591,11 +595,13 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--threads", type=int, default=min(8, len(os.sched_getaffinity(0))))
     ap.add_argument("--address-file", default="webapp_address.txt", help="name of the file in the logs folder that receives the address")
+    ap.add_argument("--no-video", action="store_true", help="never serve the recordings, only keypoint drawings")
+    ap.add_argument("--minutes", type=float, help="stop by itself after this many minutes")
     args = ap.parse_args()
     address_file = paths.LOGS / Path(args.address_file).name
 
     torch.set_num_threads(args.threads)
-    Handler.bench = Bench(args.tag, args.seed, args.threads)
+    Handler.bench = Bench(args.tag, args.seed, args.threads, video=not args.no_video)
     Handler.token = secrets.token_urlsafe(24)
     server = Server((args.host, args.port), Handler)
     port = server.server_address[1]
@@ -623,6 +629,9 @@ def main():
     def stop(*_):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)                  # a cancelled job should also remove its address file
+    if args.minutes:
+        signal.signal(signal.SIGALRM, stop)
+        signal.alarm(max(1, int(args.minutes * 60)))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
