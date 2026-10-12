@@ -129,6 +129,13 @@ Two options are useful when the page is shown to other people: `--no-video` neve
 the recordings (the page then has keypoint drawings only), and `--minutes N` makes the server
 stop by itself, for example `sbatch --time=01:10:00 slurm/webapp.sbatch --minutes 60`.
 
+`webapp/share.py` (`slurm/webapp_share.sbatch`) puts the page behind a public link for a
+limited time, one hour by default, through the relay that Gradio's share links use. It
+always runs with `--no-video`, keeps the access token in the link, and writes the link to
+`logs/webapp_share_link.txt`, readable only by you. Whoever has the link can use the page
+until the time is up, so do not publish it, and check first that your machine allows such
+tunnels.
+
 Everything is the standard library plus what the pipeline already needs; the page loads
 nothing from other sites.
 

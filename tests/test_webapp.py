@@ -142,3 +142,12 @@ def test_skeleton_and_plain_helpers():
     assert sk["frames"] == 2 and sk["points"][0][0] == [500, 889] and sk["scores"][1][132] == 53
     assert server.plain({"a": [float("nan"), 1.5, {"b": float("nan")}]}) == {"a": [None, 1.5, {"b": None}]}
     assert np.allclose(server.softmax(np.array([[0.0, 0.0]])), 0.5)
+
+
+def test_the_tunnel_program_is_refused_when_its_checksum_differs(tmp_path, monkeypatch):
+    from webapp import share
+    fake = tmp_path / "frpc"
+    fake.write_bytes(b"not the tunnel program")
+    monkeypatch.setattr(share, "FRPC", fake)
+    with pytest.raises(SystemExit):
+        share.tunnel_program()
