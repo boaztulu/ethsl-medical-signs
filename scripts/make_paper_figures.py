@@ -11,6 +11,7 @@ import argparse
 import collections
 import csv
 import json
+import re
 import subprocess
 import sys
 import time
@@ -70,7 +71,7 @@ def softmax(z):
 
 
 def short(name, limit=26):
-    plain = name.split(" (")[0].strip()
+    plain = re.sub(r"\s*\([^)]*\)", "", name).strip()
     return plain if len(plain) <= limit else plain[: limit - 3].rstrip() + "..."
 
 
@@ -114,8 +115,9 @@ def run_metrics(run, n_classes):
             "confusion": confusion, "correct": correct}
 
 
-def random_split(name):
-    found = [json.loads(p.read_text()) for p in (paths.RUNS / name / f"{TAG}_randomsplit").glob("*/seed*/result.json")]
+def random_split(name, run_id):
+    """Random-split accuracy of the run with this identity only (runs of other code versions are not pooled)."""
+    found = [json.loads(p.read_text()) for p in (paths.RUNS / name / f"{TAG}_randomsplit" / run_id).glob("seed*/result.json")]
     found = [r for r in found if r["trained"]]
     return (float(np.mean([r["test_top1"] for r in found])), len(found)) if found else (None, 0)
 
@@ -176,16 +178,19 @@ def fig_dataset(out):
     ax.set_ylabel("Clips")
     ax.set_title("(b) Clip length")
     ax = axes[2]
-    by_type = collections.Counter(r["type"] for r in table.values())
-    used = collections.Counter(table[c]["type"] for c in classes)
+    word = lambda t: "time expression" if t == "temporal word" else t          # noqa: E731
+    by_type = collections.Counter(word(r["type"]) for r in table.values())
+    used = collections.Counter(word(table[c]["type"]) for c in classes)
     order = [k for k, _ in by_type.most_common()]
-    ax.barh(range(len(order)), [by_type[k] for k in order], color="#cfd8dc", label="annotated vocabulary")
-    ax.barh(range(len(order)), [used.get(k, 0) for k in order], color="#0b6e4f", label="evaluated here")
+    ax.barh(range(len(order)), [by_type[k] for k in order], color="#cfd8dc")           # grey: annotated; green: evaluated (see caption)
+    ax.barh(range(len(order)), [used.get(k, 0) for k in order], color="#0b6e4f")
+    for i, k in enumerate(order):
+        ax.text(by_type[k] + 0.6, i, f"{used.get(k, 0)} of {by_type[k]}", va="center", fontsize=6.5)
+    ax.set_xlim(0, max(by_type.values()) * 1.32)
     ax.set_yticks(range(len(order)), order)
     ax.invert_yaxis()
     ax.set_xlabel("Signs")
     ax.set_title("(c) Vocabulary by sign type")
-    ax.legend(frameon=False, loc="center right")
     fig.tight_layout(w_pad=1.2)
     save(fig, out, "fig_dataset")
 
@@ -232,7 +237,7 @@ def fig_keypoints(out):
         picks.append((c, clip))
     lms = data.load_landmarks([r for _, r in picks], spec.features / "rtmw")
     cols = 6
-    fig, axes = plt.subplots(len(picks), cols, figsize=(7.2, 1.25 * len(picks)))
+    fig, axes = plt.subplots(len(picks), cols, figsize=(7.2, 1.4 * len(picks)))
     for i, (c, clip) in enumerate(picks):
         lm = lms[clip["clip_id"]]
         frames = np.linspace(0.12, 0.88, cols) * (len(lm["kpts"]) - 1)
@@ -242,7 +247,7 @@ def fig_keypoints(out):
             if j == 0:
                 axes[i, j].text(0.0, 1.02, short(table[c]["english"], 40), transform=axes[i, j].transAxes, fontsize=7.5, fontweight="bold", va="bottom")
             axes[i, j].text(0.5, -0.04, f"frame {f + 1}/{len(lm['kpts'])}", transform=axes[i, j].transAxes, fontsize=6, ha="center", va="top", color="#666666")
-    fig.subplots_adjust(wspace=0.02, hspace=0.32)
+    fig.subplots_adjust(wspace=0.02, hspace=0.6)
     save(fig, out, "fig_keypoints")
     N["keypoint_figure"] = {"signer": "Signer 3", "signs": [table[c]["english"] for c, _ in picks]}
 
@@ -259,14 +264,15 @@ def fig_results(out, runs, m):
         ax.barh(i, 100 * r["top1"], color=COLORS[name], height=0.62, zorder=2)
         ax.errorbar(100 * r["top1"], i, xerr=100 * r["half_width"], color="k", capsize=2, linewidth=0.8, zorder=4)
         ax.scatter([100 * v for v in r["per_signer"].values()], [i] * 5, s=9, color="white", edgecolor="k", linewidth=0.5, zorder=5)
-        split, _ = random_split(name)
+        split, _ = random_split(name, r["run"])
         if split is not None:
             ax.scatter([100 * split], [i], marker="D", s=22, color="#d95f02", zorder=6, label="same model, random split" if i == 1 else None)
-        ax.text(101.5, i, f"{100 * r['top1']:.1f}", va="center", fontsize=7.5)
+        ax.text(103.5, i, f"{100 * r['top1']:.1f}", va="center", fontsize=7.5)
     ax.axvline(100 / len(classes), color="#c0392b", linestyle=":", linewidth=0.9)
     ax.text(100 / len(classes) + 1.2, -0.62, "guessing", color="#c0392b", fontsize=6.5, va="center")
     ax.set_yticks(y, [labels[n] for n in order])
-    ax.set_xlim(0, 108)
+    ax.set_xlim(0, 113)
+    ax.set_xticks([0, 20, 40, 60, 80, 100])
     ax.set_xlabel("Top-1 accuracy on held-out signers (%)")
     ax.set_title("(a) Leave-one-signer-out accuracy", pad=14)
     ax.scatter([], [], s=9, color="white", edgecolor="k", linewidth=0.5, label="one held-out signer")
@@ -292,7 +298,7 @@ def fig_results(out, runs, m):
     N["ethsl"] = {}
     for name in list(m):
         r = m[name]
-        split, n_split = random_split(name)
+        split, n_split = random_split(name, r["run"])
         N["ethsl"][name] = {k: r[k] for k in ("run", "seeds", "trained", "top1", "half_width", "per_signer", "worst",
                                               "between_signer_sd", "seed_sd", "top3", "top5", "macro_f1")}
         N["ethsl"][name].update({"random_split": split, "random_split_runs": n_split,
@@ -323,7 +329,7 @@ def fig_confusion(out, m):
     names = [short(table[c]["english"], 22) for c in classes]
     show = [("kp_s_hm_wlasl_aslc_autsl", "(a) Keypoint transformer, pretrained"), ("conv_bigru_tuned", "(b) Conv2D+BiGRU, tuned"),
             ("conv_bigru_as_described", "(c) Conv2D+BiGRU, as described")]
-    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.95), gridspec_kw={"width_ratios": [1, 1, 1]})
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 3.3), gridspec_kw={"width_ratios": [1, 1, 1]})
     for ax, (name, title) in zip(axes, show):
         c = m[name]["confusion"]
         share = c / c.sum(axis=1, keepdims=True)
@@ -331,9 +337,9 @@ def fig_confusion(out, m):
         for i in range(len(classes)):
             for j in range(len(classes)):
                 if share[i, j] >= 0.03:
-                    ax.text(j, i, f"{100 * share[i, j]:.0f}", ha="center", va="center", fontsize=4.6, color="white" if share[i, j] > 0.5 else "#222222")
-        ax.set_xticks(range(len(classes)), range(1, len(classes) + 1), fontsize=5.5)
-        ax.set_yticks(range(len(classes)), [f"{i + 1} {n}" for i, n in enumerate(names)] if ax is axes[0] else range(1, len(classes) + 1), fontsize=5.5)
+                    ax.text(j, i, f"{100 * share[i, j]:.0f}", ha="center", va="center", fontsize=5.6, color="white" if share[i, j] > 0.5 else "#222222")
+        ax.set_xticks(range(len(classes)), range(1, len(classes) + 1), fontsize=6)
+        ax.set_yticks(range(len(classes)), [f"{i + 1} {n}" for i, n in enumerate(names)] if ax is axes[0] else range(1, len(classes) + 1), fontsize=6)
         ax.set_title(title, fontsize=7.5)
         ax.set_xlabel("Answer of the model", fontsize=7)
         ax.tick_params(length=0)
@@ -360,7 +366,7 @@ def fig_per_class(out, m):
     labels = [short(table[c]["english"], 20) + (" *" if table[c]["red_flag"] == "yes" else "") for c in classes]
     ax.set_xticks(x, labels, rotation=32, ha="right", fontsize=6.5)
     ax.set_ylabel("Recall on held-out signers (%)")
-    ax.set_ylim(40, 101)
+    ax.set_ylim(0, 101)
     ax.legend(frameon=False, ncol=4, loc="lower center", bbox_to_anchor=(0.5, 1.0))
     save(fig, out, "fig_per_class")
     N["per_class_recall"] = {n: {table[c]["english"]: float(recall[n][i]) for i, c in enumerate(classes)} for n in order}
@@ -398,7 +404,7 @@ def fig_curves(out, runs):
                                       "epochs_to_90pct_of_final": int(np.argmax(mean >= 0.9 * mean[-5:].mean()) + 1)}
     ax.set_xlabel("Epoch")
     ax.set_ylabel("Inner validation accuracy (%)")
-    ax.set_title("(a) Validation on signers held out inside the training set")
+    ax.set_title("(a) Accuracy on validation signers (inner folds)")
     ax.legend(frameon=False, loc="lower right")
     ax.set_ylim(0, 100)
     ax = axes[1]
@@ -529,7 +535,7 @@ def fig_shortcuts(out, m):
     feats = {r["clip_id"]: sb.recording_features(r, landmarks[r["clip_id"]]) for r in rows}
     from sklearn.linear_model import LogisticRegression
     from sklearn.preprocessing import StandardScaler
-    floor = {}
+    floor, within, sessions = {}, [], summarize.class_sessions(classes)
     for name, groups in sb.FEATURE_SETS.items():
         per_signer = []
         for fold in folds.nested_loso(spec.main_signers):
@@ -540,6 +546,8 @@ def fig_shortcuts(out, m):
             scaler = StandardScaler().fit(xtr)
             clf = LogisticRegression(max_iter=5000).fit(scaler.transform(xtr), ytr)
             per_signer.append(float((clf.predict(scaler.transform(xte)) == yte).mean()))
+            if name == "all of the above":
+                within.append(summarize.within_session(clf.predict_log_proba(scaler.transform(xte)), yte, sessions)[0])
         floor[name] = float(np.mean(per_signer))
 
     def inner(name):                       # accuracy on validation signers inside the training set, never a test signer
@@ -580,8 +588,10 @@ def fig_shortcuts(out, m):
     probes = {"head_and_shoulders_only": inner("probe_kp_head_shoulders"), "head_motion_only_variant": inner("probe_kp_head_motion"),
               "face_crop_only": inner("probe_crop_face_only"), "keypoints_without_hands": inner("ablate_kp_no_hands"),
               "hand_crops_only": inner("ablate_crop_hands_only"), "full_keypoints_from_scratch": inner("kp_transformer_rtmw"),
+              "full_keypoints_from_scratch_mirroring": inner("kp_transformer_rtmw_flip"),
               "full_keypoints_pretrained": inner("kp_s_hm_wlasl_aslc_autsl")}
     N["shortcuts"] = {"chance": 1 / len(classes), "recording_properties_only": floor, "inner_validation": probes,
+                      "recording_properties_within_session": float(np.nanmean(within)),
                       "autsl_100_class_head_and_shoulders_only": autsl("probe_kp_head_shoulders"),
                       "autsl_100_class_without_hands": autsl("ablate_kp_no_hands"), "autsl_chance": 0.01,
                       "autsl_head_and_shoulders_only_13_signs_at_a_time": autsl_thirteen("probe_kp_head_shoulders")}
@@ -618,7 +628,7 @@ LADDER = [("conv_bigru_tuned", "Conv2D+BiGRU, tuned\n(MediaPipe landmarks)", "#3
 def fig_fewsigner(out):
     loaded = {name: summarize_fewsigner.load(name) for name, _, _ in LADDER + [("crop_transformer_dino", "", "")]}
     N["fewsigner"] = {}
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.7), gridspec_kw={"width_ratios": [1.7, 1]})
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.9), gridspec_kw={"width_ratios": [1.7, 1]})
     ax = axes[0]
     labels, k = [], 0
     for name, label, color in LADDER:
@@ -642,19 +652,19 @@ def fig_fewsigner(out):
         per_draw = np.array([np.mean([r["unseen"] for r in runs_[d].values()]) for d in sorted(runs_)])
         N["fewsigner"]["crop_transformer_dino"] = {"draws": len(per_draw), "unseen": float(per_draw.mean()), "min": float(per_draw.min()), "max": float(per_draw.max())}
     ax.set_xticks(range(len(labels)), labels, rotation=38, ha="right", fontsize=6.3)
-    ax.set_ylabel("Top-1 accuracy on 33 unseen signers (%)")
+    ax.set_ylabel("Top-1 accuracy (%)")
     ax.set_ylim(40, 95)
-    ax.set_title("(a) Four training signers, 100 signs (AUTSL simulation)")
+    ax.set_title("(a) Four training signers, 100 signs, 33 unseen signers")
     ax = axes[1]
     pairs = [(n, l.replace("\n", " ")) for n, l, _ in LADDER if n in N["fewsigner"] and N["fewsigner"][n]["mirrored_test"] is not None][:5]
     x = np.arange(len(pairs))
     ax.bar(x - 0.2, [100 * N["fewsigner"][n]["unseen"] for n, _ in pairs], 0.4, color="#4c9f70", label="clips as recorded")
     ax.bar(x + 0.2, [100 * N["fewsigner"][n]["mirrored_test"] for n, _ in pairs], 0.4, color="#d95f02", label="clips mirrored left-right")
     ax.set_xticks(x, [l.replace("Keypoint transformer", "KP-T") for _, l in pairs], rotation=38, ha="right", fontsize=6.3)
-    ax.set_ylim(40, 95)
+    ax.set_ylim(40, 103)
     ax.set_ylabel("Top-1 accuracy (%)")
     ax.set_title("(b) Robustness to the signing hand")
-    ax.legend(frameon=False, loc="upper left")
+    ax.legend(frameon=False, loc="upper left", ncol=1, fontsize=6.3, borderaxespad=0.2)
     fig.tight_layout(w_pad=1.0)
     save(fig, out, "fig_fewsigner")
     std = {}
@@ -735,11 +745,21 @@ def fig_openset(out):
         "thresholds": {share: {k: float(np.nanmean([r["thresholds"][share][k] for r in results])) for k in ("known_accepted", "accuracy_on_accepted", "withheld_declined")}
                        for share in ("0.95", "0.9", "0.8")},
         "known_clips_mean": float(np.mean([r["known_clips"] for r in results])), "withheld_clips_mean": float(np.mean([r["withheld_clips"] for r in results]))}
+    mine = {(r["draw"], r["holdout"]): r for r in results}
     for name, tag in (("kp_transformer_rtmw_hm", "from_scratch"), ("kp_s_hm_wlasl_aslc_oe", "outlier_exposure")):
         fs = sorted((paths.RUNS / name / "autsl-openset").glob("*/seed*/draw*_holdout*/result.json"))
         if fs:
             rs = [json.loads(p.read_text()) for p in fs]
-            N["openset"][tag] = {"runs": len(rs), "auroc": float(np.mean([r["auroc"] for r in rs])), "known_top1": float(np.mean([r["known_top1"] for r in rs]))}
+            same = [mine[(r["draw"], r["holdout"])] for r in rs if (r["draw"], r["holdout"]) in mine]
+            N["openset"][tag] = {"runs": len(rs), "auroc": float(np.mean([r["auroc"] for r in rs])), "known_top1": float(np.mean([r["known_top1"] for r in rs])),
+                                 "proposed_on_the_same_runs": {"runs": len(same), "auroc": float(np.mean([r["auroc"] for r in same])),
+                                                               "known_top1": float(np.mean([r["known_top1"] for r in same]))}}
+    signer_means = []
+    for p in found:
+        z = np.load(p.parent / "outputs.npz")
+        ok = z["known_logits"][:, :int(z["n_known"])].argmax(axis=1) == z["known_y"]
+        signer_means.append(np.mean([ok[z["known_signer"] == s].mean() for s in np.unique(z["known_signer"])]))
+    N["openset"]["known_top1_mean_over_signers"] = float(np.mean(signer_means))
     fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.45), gridspec_kw={"width_ratios": [1, 1.25, 1]})
     ax = axes[0]
     for s, color in (("highest probability", "#0b6e4f"), ("log-sum of logits (energy)", "#d95f02")):
@@ -842,6 +862,96 @@ def runtime():
             N["runtime"]["mediapipe_seconds_per_frame"] = float(np.median(took))
 
 
+def extra_numbers(runs):
+    """Numbers quoted in the text that belong to no figure."""
+    import inner_report
+    spec, _, rows, classes, table = ethsl()
+    sessions = summarize.class_sessions(classes)
+
+    def newest_results(name):
+        base = paths.RUNS / name / TAG
+        ids = [p for p in base.glob("*") if any(p.glob("seed*/outer*/result.json"))]
+        if not ids:
+            return []
+        run = max(ids, key=lambda p: max(f.stat().st_mtime for f in p.glob("seed*/outer*/result.json")))
+        return [json.loads(f.read_text()) for f in sorted(run.glob("seed*/outer*/result.json"))]
+
+    # accuracy on validation signers (inner folds), overall and when a given signer is the validation signer
+    val = {}
+    for name in ("kp_transformer_mediapipe", "kp_transformer_rtmw", "kp_transformer_rtmw_flip", "kp_transformer_rtmw_hm", "kp_s_hm_wlasl_aslc",
+                 "kp_s_hm_wlasl_aslc_autsl", "conv_bigru_tuned", "conv_bigru_as_described", "crop_transformer_dino", "ablate_crop_hands_only"):
+        res = newest_results(name)
+        if not res:
+            continue
+        per_signer = collections.defaultdict(list)
+        for r in res:
+            for s, v in r["inner_val_acc_per_signer"].items():
+                per_signer[int(s)].append(v)
+        val[name] = {"mean": float(np.mean([r["inner_val_acc"] for r in res])), "folds": len(res), "seeds": len({r["seed"] for r in res}),
+                     "as_validation_signer": {f"Signer {s + 1}": float(np.mean(v)) for s, v in sorted(per_signer.items())}}
+    N["ethsl_validation"] = val
+
+    # the same held-out clips mirrored left to right
+    N["ethsl_mirrored_test"] = {}
+    for name in ("kp_s_hm_wlasl_aslc_autsl", "kp_transformer_rtmw"):
+        per_signer = collections.defaultdict(list)
+        for r in runs[name]["results"]:
+            if "test_top1_mirrored" in r:
+                per_signer[r["test_signers"][0]].append(r["test_top1_mirrored"])
+        if per_signer:
+            N["ethsl_mirrored_test"][name] = float(np.mean([np.mean(v) for v in per_signer.values()]))
+
+    # referral with a threshold fixed beforehand on the training signers' out-of-fold clips
+    N["referral_fixed_threshold"] = {}
+    for name in ("kp_s_hm_wlasl_aslc_autsl", "kp_transformer_rtmw"):
+        base = paths.RUNS / name / TAG / runs[name]["id"]
+        answered, right, per_fold = [], [], []
+        for f in sorted(base.glob("seed*/outer*/inner_preds.npz")):
+            if not (f.parent / "test_preds.npz").exists():
+                continue
+            inner, test = np.load(f), np.load(f.parent / "test_preds.npz")
+            thr = np.quantile(softmax(inner["logits"]).max(axis=1), 0.10)
+            p = softmax(test["logits"])
+            keep = p.max(axis=1) >= thr
+            answered.append(keep.mean())
+            right.append((p.argmax(axis=1) == test["y"])[keep].mean())
+            per_fold.append(float(keep.mean()))
+        N["referral_fixed_threshold"][name] = {"accepted_share_of_training_signers": 0.9, "answered": float(np.mean(answered)),
+                                               "answered_min": float(min(per_fold)), "answered_max": float(max(per_fold)),
+                                               "correct_among_answered": float(np.mean(right)), "folds": len(answered)}
+
+    # what the probe and the recording properties still tell among the signs of one session
+    def probe_within(name):
+        run = inner_report.load(name, TAG)
+        values = [summarize.within_session(d["logp"], d["y"], sessions)[0] for d in run.values()] if run else []
+        return float(np.nanmean(values)) if values else None
+    sizes = collections.Counter(sessions)
+    N["sessions"] = {"number": len(sizes), "signs_per_session": sorted(sizes.values(), reverse=True),
+                     "clips_in_sessions_of_two_or_more": int(sum(sizes[sessions[classes.index(r["class_idx"])]] >= 2 for r in rows)),
+                     "head_and_shoulders_probe_within_session": probe_within("probe_kp_head_shoulders"),
+                     "head_motion_probe_within_session": probe_within("probe_kp_head_motion")}
+
+    # the benchmark: hands removed, on the draws both configurations ran; how many configurations were scored there
+    a, b = summarize_fewsigner.load("ablate_kp_no_hands"), summarize_fewsigner.load("kp_transformer_rtmw_flip")
+    if a and b:
+        common = sorted(set(a[0]) & set(b[0]))
+        N["fewsigner_without_hands"] = {"draws": len(common),
+                                        "without_hands": float(np.mean([np.mean([r["unseen"] for r in a[0][d].values()]) for d in common])),
+                                        "with_hands": float(np.mean([np.mean([r["unseen"] for r in b[0][d].values()]) for d in common]))}
+    probe = summarize_fewsigner.load("probe_kp_head_shoulders")
+    N["fewsigner_probe_draws"] = len(probe[0]) if probe else 0
+    N["fewsigner_configurations_scored"] = sorted(p.parent.name for p in paths.RUNS.glob("*/autsl-fs"))
+
+    # every evaluation on held-out signers of the Ethiopian data that was logged
+    log = [json.loads(line) for line in (paths.RUNS / "outer_test_log.jsonl").read_text().splitlines() if line.strip()]
+    groups = collections.defaultdict(list)
+    for r in log:
+        if str(r.get("dataset", "")).startswith("ethsl"):
+            groups[(r["name"], r["run_id"], "repeat for saving weights" if "purpose" in r else "run")].append(r)
+    N["test_log"] = [{"configuration": k[0], "run": k[1], "kind": k[2], "folds": len(v), "seeds": sorted({r["seed"] for r in v}),
+                      "mean_top1": float(np.mean([r["top1"] for r in v])), "first": min(r["time"] for r in v)} for k, v in sorted(groups.items(), key=lambda kv: min(r["time"] for r in kv[1]))]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True, help="folder that receives the figures; numbers.json is written next to it")
@@ -882,6 +992,8 @@ def main():
         fig_signers(out)
     if want("openset"):
         fig_openset(out)
+    if want("extra"):
+        extra_numbers(runs)
     if want("runtime") and not args.skip_runtime:
         runtime()
     numbers_file.write_text(json.dumps(N, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
