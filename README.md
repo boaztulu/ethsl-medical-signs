@@ -98,10 +98,16 @@ folder after `source slurm/site.sh`.
 
 ## Figures of the paper
 
-`scripts/make_paper_figures.py --out <folder>` (`slurm/paper_figures.sbatch`) draws every
-figure of the paper from the stored predictions and writes each number the paper quotes to
+`scripts/make_paper_figures.py --out <folder>` (`slurm/paper_figures.sbatch`) draws the
+charts of the paper from the stored predictions and writes each number the paper quotes to
 `numbers.json` next to the figures. It trains nothing, and its drawings of signers are
-keypoints only.
+keypoints only. All charts share one palette and one type scale and are drawn at the print
+width of the paper.
+
+`scripts/make_frame_figure.py --out <folder>` writes the one figure that shows frames of the
+recordings, with every face covered by an opaque block. Its output belongs in the manuscript
+only and must not be added to this repository; publishing it needs the written consent of
+the people shown.
 
 ## Web app
 
@@ -113,10 +119,21 @@ keypoints only.
 - the full held-out test of a model, run on request, with its confusion matrix;
 - an upload form for your own video of one sign.
 
+Testing single clips: the drawing plays the keypoints that the keypoint models receive, and
+the table gives each model's answer for a signer it was not trained on.
+
+![Three clips tested in the web app](docs/webapp_clip_test.gif)
+
+The full held-out test of one model, run on request:
+
+![A full held-out test in the web app](docs/webapp_full_test.gif)
+
+The whole page after a full held-out test:
+
 ![The web app after a full held-out test](docs/webapp.png)
 
-The picture shows a drawing of keypoints and numbers, no frame of a recording. Its numbers
-are preliminary: 13 of the 100 signs, five signers.
+The pictures and animations show drawings of keypoints and numbers, no frame of a
+recording. Their numbers are preliminary: 13 of the 100 signs, five signers.
 
 To use it:
 

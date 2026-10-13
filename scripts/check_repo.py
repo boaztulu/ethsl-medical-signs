@@ -14,8 +14,9 @@ The content examined is what Git holds in its index, not the copy on disk. A fil
     line. That file is deliberately not tracked: put there whatever must not leave the
     machine (user names, account names, storage locations). Without it this rule is skipped
     and the script says so.
-One picture is allowed by name: docs/webapp.png, a screenshot of the web app. Its content
-cannot be checked here, so whoever replaces it must look at it first: it may show drawings
+Three pictures are allowed by name: docs/webapp.png, a screenshot of the web app, and two
+animations of it, docs/webapp_clip_test.gif and docs/webapp_full_test.gif. Their content
+cannot be checked here, so whoever replaces one must look at it first: they may show drawings
 of keypoints and numbers, never a frame of a recording.
 """
 import re
@@ -26,7 +27,8 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_SUFFIXES = {".py", ".yaml", ".yml", ".sh", ".sbatch", ".md", ".html", ".js", ".css"}
 ALLOWED_FILES = {".gitignore", "LICENSE", "hooks/pre-commit"}
-PICTURES = {"docs/webapp.png": 1_500_000}     # the only binary files, by exact name, with their size limits
+PICTURES = {"docs/webapp.png": 1_500_000, "docs/webapp_clip_test.gif": 2_000_000,
+            "docs/webapp_full_test.gif": 1_000_000}     # the only binary files, by exact name, with their size limits
 MAX_BYTES = 300_000
 CREDENTIAL = re.compile(
     r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{30,}|"
@@ -67,8 +69,9 @@ def main():
             continue
         blob = git("show", ":" + name)
         if name in PICTURES:
-            if not blob.startswith(b"\x89PNG\r\n\x1a\n") or len(blob) > PICTURES[name]:
-                problems.append(f"{shown}: not a PNG picture of at most {PICTURES[name]} bytes")
+            magic = (b"GIF87a", b"GIF89a") if name.endswith(".gif") else (b"\x89PNG\r\n\x1a\n",)
+            if not blob.startswith(magic) or len(blob) > PICTURES[name]:
+                problems.append(f"{shown}: not a {'GIF' if name.endswith('.gif') else 'PNG'} picture of at most {PICTURES[name]} bytes")
             continue
         if len(blob) > MAX_BYTES:
             problems.append(f"{shown}: {len(blob)} bytes is too large for a code file")

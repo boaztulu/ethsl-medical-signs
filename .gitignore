@@ -19,6 +19,8 @@
 !webapp/static/*.css
 !docs/
 !docs/webapp.png
+!docs/webapp_clip_test.gif
+!docs/webapp_full_test.gif
 !slurm/site.example.sh
 !env/create_envs.sh
 !env/requirements-*.txt

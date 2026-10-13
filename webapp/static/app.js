@@ -7,7 +7,7 @@ var HAND_EDGES = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8]
 var FACE_LINES = [[23, 39, false], [40, 44, false], [45, 49, false], [50, 53, false], [54, 58, false],
                   [59, 64, true], [65, 70, true], [71, 82, true], [83, 90, true]];
 var LEFT_HAND = 91, RIGHT_HAND = 112, SEEN = 30, HAND_SEEN = 35;
-var COLORS = { body: "#333333", face: "#999999", left: "#c0392b", right: "#1f5fbf" };
+var COLORS = { body: "#1F2933", face: "#9AA5B1", left: "#D9730D", right: "#2C5F8A" };   // as in the figures of the paper
 
 var state = { overview: null, clips: [], model: null, clip: null, players: {}, run: 0, uploading: false, testing: 0 };
 
@@ -302,7 +302,7 @@ function showClip(id) {
   truth.appendChild(el("b", "", info.name));
   truth.appendChild(document.createTextNode((info.gloss ? " (" + info.gloss + ")" : "") + ", " + signerLabel(clip.signer)));
   $("clip-facts").textContent = clip.frames + " frames" + (clip.seconds ? ", " + clip.seconds.toFixed(1) + " s" : "")
-    + (info.type ? ", " + info.type : "") + (info.urgent ? ", urgent symptom" : "") + ".";
+    + (info.type ? ", " + (info.type === "temporal word" ? "time expression" : info.type) : "") + (info.urgent ? ", urgent symptom" : "") + ".";
   showVideo(false);
   delete state.players.clip;                       // the previous clip must not keep playing under the next sign
   clearCanvas($("skeleton"));

@@ -31,8 +31,8 @@ button { padding: 3px 10px; }
 .form label { margin-right: 12px; white-space: nowrap; }
 .form select { max-width: 280px; }
 
-.ok { color: #18791a; font-weight: bold; }
-.bad { color: #c0271b; font-weight: bold; }
+.ok { color: #0B5D4B; font-weight: bold; }
+.bad { color: #B45309; font-weight: bold; }
 .grey { color: #777; }
 
 .cols { display: flex; gap: 22px; flex-wrap: wrap; align-items: flex-start; }
@@ -44,8 +44,8 @@ canvas, video { border: 1px solid #888; background: #fff; display: block; width:
 #full-score { font-size: 17px; }
 #confusion td, #confusion th { text-align: center; padding: 2px 5px; font-size: 12px; min-width: 14px; }
 #confusion th.row { text-align: left; font-weight: normal; white-space: nowrap; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
-#confusion td.hit { background: #d5e8d0; }
-#confusion td.miss { background: #f3c9c5; }
+#confusion td.hit { background: #D5E8E3; }
+#confusion td.miss { background: #F6D9BF; }
 #full-errors ul { margin: 4px 0; padding-left: 20px; }
 
 @media (max-width: 600px) {
