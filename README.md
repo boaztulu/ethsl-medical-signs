@@ -96,6 +96,13 @@ folder after `source slurm/site.sh`.
    errors down by sign type and clinical domain and reports how urgent symptoms are handled;
    it needs a table of class attributes, `metadata/glosses.tsv`, which is not distributed.
 
+## Figures of the paper
+
+`scripts/make_paper_figures.py --out <folder>` (`slurm/paper_figures.sbatch`) draws every
+figure of the paper from the stored predictions and writes each number the paper quotes to
+`numbers.json` next to the figures. It trains nothing, and its drawings of signers are
+keypoints only.
+
 ## Web app
 
 `webapp/server.py` serves one page for trying the trained models:
