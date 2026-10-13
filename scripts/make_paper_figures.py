@@ -70,8 +70,12 @@ def softmax(z):
     return p / p.sum(axis=1, keepdims=True)
 
 
+SHORT_NAMES = {"I am passing stool mixed with blood": "stool mixed with blood"}
+
+
 def short(name, limit=26):
     plain = re.sub(r"\s*\([^)]*\)", "", name).strip()
+    plain = SHORT_NAMES.get(plain, plain)
     return plain if len(plain) <= limit else plain[: limit - 3].rstrip() + "..."
 
 
@@ -79,7 +83,7 @@ def short(name, limit=26):
 def ethsl():
     spec = datasets.ETHSL
     rows_all = manifest.load(spec.manifest)
-    classes = folds.complete_classes(rows_all, spec.main_signers, 6)
+    classes = folds.complete_classes(rows_all, spec.main_signers, 4)     # as in run_nested_loso.py; 3 to 7 give the same signs
     rows = folds.select(rows_all, spec.main_signers, classes)
     with open(paths.METADATA / "glosses.tsv", encoding="utf-8", newline="") as f:
         table = {int(r["index"]): r for r in csv.DictReader(f, delimiter="\t")}
@@ -266,17 +270,17 @@ def fig_results(out, runs, m):
         ax.scatter([100 * v for v in r["per_signer"].values()], [i] * 5, s=9, color="white", edgecolor="k", linewidth=0.5, zorder=5)
         split, _ = random_split(name, r["run"])
         if split is not None:
-            ax.scatter([100 * split], [i], marker="D", s=22, color="#d95f02", zorder=6, label="same model, random split" if i == 1 else None)
+            ax.scatter([100 * split], [i], marker="D", s=22, color="#d95f02", zorder=3, label="same model, random split" if i == 1 else None)
         ax.text(103.5, i, f"{100 * r['top1']:.1f}", va="center", fontsize=7.5)
     ax.axvline(100 / len(classes), color="#c0392b", linestyle=":", linewidth=0.9)
-    ax.text(100 / len(classes) + 1.2, -0.62, "guessing", color="#c0392b", fontsize=6.5, va="center")
+    ax.text(100 / len(classes) + 1.2, -0.62, "guessing", color="#c0392b", fontsize=6.9, va="center")
     ax.set_yticks(y, [labels[n] for n in order])
     ax.set_xlim(0, 113)
     ax.set_xticks([0, 20, 40, 60, 80, 100])
     ax.set_xlabel("Top-1 accuracy on held-out signers (%)")
     ax.set_title("(a) Leave-one-signer-out accuracy", pad=14)
     ax.scatter([], [], s=9, color="white", edgecolor="k", linewidth=0.5, label="one held-out signer")
-    ax.legend(frameon=False, loc="lower center", bbox_to_anchor=(0.45, 0.985), ncol=2, handletextpad=0.2, columnspacing=1.0, fontsize=6.5)
+    ax.legend(frameon=False, loc="lower center", bbox_to_anchor=(0.45, 0.985), ncol=2, handletextpad=0.2, columnspacing=1.0, fontsize=6.9)
     ax.set_ylim(len(order) - 0.45, -0.95)
     ax = axes[1]
     grid = np.array([[100 * m[n]["per_signer"][s] for s in spec.main_signers] for n in order])
@@ -326,10 +330,9 @@ def fig_results(out, runs, m):
 
 def fig_confusion(out, m):
     _, _, _, classes, table = ethsl()
-    names = [short(table[c]["english"], 22) for c in classes]
     show = [("kp_s_hm_wlasl_aslc_autsl", "(a) Keypoint transformer, pretrained"), ("conv_bigru_tuned", "(b) Conv2D+BiGRU, tuned"),
             ("conv_bigru_as_described", "(c) Conv2D+BiGRU, as described")]
-    fig, axes = plt.subplots(1, 3, figsize=(7.2, 3.3), gridspec_kw={"width_ratios": [1, 1, 1]})
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.75), gridspec_kw={"width_ratios": [1, 1, 1]})
     for ax, (name, title) in zip(axes, show):
         c = m[name]["confusion"]
         share = c / c.sum(axis=1, keepdims=True)
@@ -337,15 +340,17 @@ def fig_confusion(out, m):
         for i in range(len(classes)):
             for j in range(len(classes)):
                 if share[i, j] >= 0.03:
-                    ax.text(j, i, f"{100 * share[i, j]:.0f}", ha="center", va="center", fontsize=5.6, color="white" if share[i, j] > 0.5 else "#222222")
-        ax.set_xticks(range(len(classes)), range(1, len(classes) + 1), fontsize=6)
-        ax.set_yticks(range(len(classes)), [f"{i + 1} {n}" for i, n in enumerate(names)] if ax is axes[0] else range(1, len(classes) + 1), fontsize=6)
+                    ax.text(j, i, f"{100 * share[i, j]:.0f}", ha="center", va="center", fontsize=6.2, color="white" if share[i, j] > 0.5 else "#222222")
+        ax.set_xticks(range(len(classes)), range(1, len(classes) + 1), fontsize=6.8)
+        ax.set_yticks(range(len(classes)), range(1, len(classes) + 1), fontsize=6.8)        # signs are numbered as in the table of signs
         ax.set_title(title, fontsize=7.5)
-        ax.set_xlabel("Answer of the model", fontsize=7)
+        ax.set_xlabel("Answer of the model (sign number)", fontsize=7)
         ax.tick_params(length=0)
-    axes[0].set_ylabel("Sign shown", fontsize=7)
+    axes[0].set_ylabel("Sign shown (number)", fontsize=7)
     fig.tight_layout(w_pad=0.6)
     save(fig, out, "fig_confusion")
+    N["confusion_share"] = {"signs": [table[c]["english"] for c in classes],
+                            "rows_shown_columns_answered": {name: (r["confusion"] / r["confusion"].sum(axis=1, keepdims=True)).tolist() for name, r in m.items()}}
     N["confusion_top"] = {}
     for name, _ in show:
         c = m[name]["confusion"]
@@ -363,7 +368,7 @@ def fig_per_class(out, m):
     width = 0.8 / len(order)
     for k, n in enumerate(order):
         ax.bar(x + (k - (len(order) - 1) / 2) * width, 100 * recall[n], width, color=COLORS[n], label=[s for a, _, s in MODELS if a == n][0])
-    labels = [short(table[c]["english"], 20) + (" *" if table[c]["red_flag"] == "yes" else "") for c in classes]
+    labels = [short(table[c]["english"], 22) + (" *" if table[c]["red_flag"] == "yes" else "") for c in classes]
     ax.set_xticks(x, labels, rotation=32, ha="right", fontsize=6.5)
     ax.set_ylabel("Recall on held-out signers (%)")
     ax.set_ylim(0, 101)
@@ -450,8 +455,9 @@ def fig_calibration(out, runs):
             ns = [(which == b).sum() for b in range(10) if (which == b).sum() >= 5]
             axes[0].plot([0, 1], [0, 1], color="#999999", linestyle="--", linewidth=0.8)
             axes[0].plot(xs, ys, marker="o", markersize=3.5, color=COLORS[name])
-            for x_, y_, n_ in zip(xs, ys, ns):
-                axes[0].text(x_, y_ - 0.07, str(n_), fontsize=5.5, ha="center", color="#555555")
+            for k, (x_, y_, n_) in enumerate(zip(xs, ys, ns)):
+                last = k == len(xs) - 1
+                axes[0].text(x_ + (0.015 if last else -0.015), y_ - 0.02, str(n_), fontsize=6.8, ha="left" if last else "right", va="top", color="#555555")
             axes[0].set_title(f"(a) Reliability of the proposed model (ECE {100 * ece:.1f}%)")
     axes[0].set_xlabel("Confidence (highest class probability)")
     axes[0].set_ylabel("Accuracy")
@@ -491,7 +497,7 @@ def fig_examples(out, runs):
     row_of = {r["clip_id"]: r for r in rows}
     lms = data.load_landmarks([row_of[c] for c, _ in picks], spec.features / "rtmw")
     fig = plt.figure(figsize=(7.2, 1.55 * len(picks)))
-    gs = fig.add_gridspec(len(picks), 6, width_ratios=[0.62, 0.62, 1, 1, 1, 1], wspace=0.16, hspace=0.62, left=0.01, right=0.99, top=0.93, bottom=0.09)
+    gs = fig.add_gridspec(len(picks), 6, width_ratios=[0.5, 0.5, 1, 1, 1, 1], wspace=0.16, hspace=0.72, left=0.01, right=0.99, top=0.93, bottom=0.09)
     N["examples"] = []
     for i, (clip, why) in enumerate(picks):
         lm = lms[clip]
@@ -500,28 +506,32 @@ def fig_examples(out, runs):
         for j, frac in enumerate((0.35, 0.65)):
             ax = fig.add_subplot(gs[i, j])
             box, _ = draw_skeleton(ax, lm, int(frac * (len(lm["kpts"]) - 1)), box, lw=0.9)
-            if j == 0:
-                ax.text(0, 1.1, f"Sign shown: {short(table[classes[truth]]['english'], 34)}, Signer {row_of[clip]['signer_id'] + 1}   ({why})",
-                        transform=ax.transAxes, fontsize=7.4, fontweight="bold", va="bottom")
+            if j == 0:                       # placed from the grid cell: the drawing's own box changes height with the pose
+                cell = gs[i, 0].get_position(fig)
+                fig.text(cell.x0, cell.y1 + 0.022, f"Sign shown: {short(table[classes[truth]]['english'], 34)}, Signer {row_of[clip]['signer_id'] + 1}   ({why})",
+                         fontsize=7.4, fontweight="bold", va="bottom")
         entry = {"clip_case": why, "shown": table[classes[truth]]["english"], "signer": f"Signer {row_of[clip]['signer_id'] + 1}", "answers": {}}
         for j, (name, label) in enumerate(show):
             ax = fig.add_subplot(gs[i, 2 + j])
             p = by_clip[clip][name][0]
             top = np.argsort(-p)[:3]
             colors = ["#18791a" if t == truth else ("#c0271b" if k == 0 else "#9aa5ae") for k, t in enumerate(top)]
-            ax.barh(range(3), 100 * p[top], color=colors, height=0.36)
+            ax.barh(range(3), 100 * p[top], color=colors, height=0.42)
             for k, t in enumerate(top):
-                ax.text(0, k - 0.24, f"{short(table[classes[t]]['english'], 22)}  {100 * p[t]:.0f}%", fontsize=5.8, va="bottom", ha="left",
-                        color="#18791a" if t == truth else "#222222", fontweight="bold" if t == truth else "normal")
+                own = dict(color="#18791a" if t == truth else "#222222", fontweight="bold" if t == truth else "normal")
+                ax.text(0, k - 0.27, short(table[classes[t]]['english'], 22), fontsize=6.8, va="bottom", ha="left", **own)
+                inside = p[t] > 0.8
+                ax.text(100 * p[t] + (-2 if inside else 2), k, f"{100 * p[t]:.0f}%", fontsize=6.8, va="center_baseline", ha="right" if inside else "left",
+                        color="white" if inside else own["color"], fontweight=own["fontweight"])
             ax.set_ylim(2.5, -1.3)
-            ax.text(100, -0.98, label, fontsize=6.4, ha="right", va="center", color="#555555", style="italic")
+            ax.text(100, -1.02, label, fontsize=6.8, ha="right", va="center", color="#555555", style="italic")
             ax.set_xlim(0, 100)
             ax.set_yticks([])
             ax.set_xticks([0, 50, 100])
-            ax.tick_params(axis="x", labelsize=5.5, length=2)
+            ax.tick_params(axis="x", labelsize=6.8, length=2)
             ax.spines["left"].set_visible(False)
             if i == len(picks) - 1:
-                ax.set_xlabel("Probability (%)", fontsize=6.5)
+                ax.set_xlabel("Probability (%)", fontsize=6.9)
             entry["answers"][name] = [{"sign": table[classes[t]]["english"], "p": float(p[t])} for t in top]
         N["examples"].append(entry)
     save(fig, out, "fig_examples")
@@ -536,7 +546,9 @@ def fig_shortcuts(out, m):
     from sklearn.linear_model import LogisticRegression
     from sklearn.preprocessing import StandardScaler
     floor, within, sessions = {}, [], summarize.class_sessions(classes)
-    for name, groups in sb.FEATURE_SETS.items():
+    feature_sets = dict(sb.FEATURE_SETS)
+    feature_sets["backdrop, camera placement and body visibility"] = ["backdrop", "camera", "visibility"]   # none of these depends on the sign
+    for name, groups in feature_sets.items():
         per_signer = []
         for fold in folds.nested_loso(spec.main_signers):
             train, test = folds.select(rows, fold["dev"]), folds.select(rows, [fold["test"]])
@@ -780,8 +792,8 @@ def fig_openset(out):
     ax.errorbar(means, range(len(ro.SCORES)), xerr=[[m_ - min(aurocs[s]) for m_, s in zip(means, ro.SCORES)], [max(aurocs[s]) - m_ for m_, s in zip(means, ro.SCORES)]],
                 fmt="none", color="k", linewidth=0.6, capsize=1.5)
     for i, m_ in enumerate(means):
-        ax.text(0.905, i, f"{m_:.3f}", va="center", fontsize=6.5)
-    ax.set_yticks(range(len(ro.SCORES)), [names[s] for s in ro.SCORES], fontsize=6.5)
+        ax.text(0.905, i, f"{m_:.3f}", va="center", fontsize=6.9)
+    ax.set_yticks(range(len(ro.SCORES)), [names[s] for s in ro.SCORES], fontsize=6.9)
     ax.invert_yaxis()
     ax.set_xlim(0.75, 0.93)
     ax.set_xlabel("AUROC")
@@ -796,10 +808,10 @@ def fig_openset(out):
     ax.set_xticks(x, ["95%", "90%", "80%"])
     ax.set_xlabel("Share of training-signer clips\nthe threshold accepts")
     ax.set_ylabel("%")
-    ax.set_ylim(0, 150)
+    ax.set_ylim(0, 165)
     ax.set_yticks([0, 25, 50, 75, 100])
     ax.set_title("(c) Operating points")
-    ax.legend(frameon=False, loc="upper center", fontsize=5.8, ncol=1)
+    ax.legend(frameon=False, loc="upper center", fontsize=6.6, ncol=1, borderaxespad=0.1)
     fig.tight_layout(w_pad=0.8)
     save(fig, out, "fig_openset")
 
@@ -891,6 +903,31 @@ def extra_numbers(runs):
                      "as_validation_signer": {f"Signer {s + 1}": float(np.mean(v)) for s, v in sorted(per_signer.items())}}
     N["ethsl_validation"] = val
 
+    # the from-scratch transformer was run twice (the code changed in between); the pose estimator was chosen on the first run
+    by_run = {}
+    for run in sorted((paths.RUNS / "kp_transformer_rtmw" / TAG).glob("*")):
+        res = [json.loads(f.read_text()) for f in sorted(run.glob("seed*/outer*/result.json"))]
+        if len(res) == 15:
+            fourth = [v for r in res for s, v in r["inner_val_acc_per_signer"].items() if int(s) == spec.main_signers[3]]
+            by_run[run.name] = {"mean": float(np.mean([r["inner_val_acc"] for r in res])), "signer_4_as_validation_signer": float(np.mean(fourth))}
+    N["ethsl_validation_by_run"] = {"kp_transformer_rtmw": by_run}
+
+    # where the wrong answers go: to a sign of another type, to a sign of another session
+    kinds = [table[c]["type"] for c in classes]
+    N["error_locality"] = {}
+    for name in ("kp_s_hm_wlasl_aslc_autsl", "kp_transformer_rtmw", "conv_bigru_tuned", "conv_bigru_as_described"):
+        answers = errors = other_type = other_session = 0
+        for per_signer in runs[name]["seeds"].values():
+            for d in per_signer.values():
+                pred, y = d["logits"].argmax(1), d["y"]
+                wrong = pred != y
+                answers += len(y)
+                errors += int(wrong.sum())
+                other_type += sum(kinds[a] != kinds[b] for a, b in zip(pred[wrong], y[wrong]))
+                other_session += sum(sessions[a] != sessions[b] for a, b in zip(pred[wrong], y[wrong]))
+        N["error_locality"][name] = {"answers": answers, "errors": errors, "to_another_sign_type": int(other_type), "to_another_session": int(other_session)}
+    N["sessions_by_sign"] = {table[c]["english"]: int(s) for c, s in zip(classes, sessions)}
+
     # the same held-out clips mirrored left to right
     N["ethsl_mirrored_test"] = {}
     for name in ("kp_s_hm_wlasl_aslc_autsl", "kp_transformer_rtmw"):
@@ -940,6 +977,34 @@ def extra_numbers(runs):
                                         "with_hands": float(np.mean([np.mean([r["unseen"] for r in b[0][d].values()]) for d in common]))}
     probe = summarize_fewsigner.load("probe_kp_head_shoulders")
     N["fewsigner_probe_draws"] = len(probe[0]) if probe else 0
+    if probe:                                       # did the probe fit its own training signers on the benchmark?
+        files = sorted((paths.RUNS / "probe_kp_head_shoulders" / "autsl-fs").glob("*/seed*/draw*/result.json"))
+        N["fewsigner_probe_trained"] = [bool(json.loads(f.read_text())["trained"]) for f in files]
+
+    # gain from pretraining in each draw of the benchmark
+    a, b = summarize_fewsigner.load("kp_s_hm_wlasl_aslc"), summarize_fewsigner.load("kp_transformer_rtmw_hm")
+    if a and b:
+        gain = [np.mean([r["unseen"] for r in a[0][d].values()]) - np.mean([r["unseen"] for r in b[0][d].values()]) for d in sorted(set(a[0]) & set(b[0]))]
+        N["fewsigner_pretraining_gain"] = {"draws": len(gain), "mean": float(np.mean(gain)), "min": float(min(gain)), "max": float(max(gain))}
+
+    # the image stream fused with the keypoint stream, with the weight chosen on the training signers' out-of-fold clips
+    import fuse_fewsigner as ff
+    N["fewsigner_fusion"] = {}
+    image = ff.load("crop_transformer_dino")
+    for name in ("kp_transformer_rtmw_hm", "kp_s_hm_wlasl_aslc"):
+        keypoints, scores = ff.load(name), []
+        for key in sorted(set(keypoints) & set(image)):
+            a, b = keypoints[key], image[key]
+            if not all(np.array_equal(a[part]["clip_ids"], b[part]["clip_ids"]) for part in ("inner", "test")):
+                continue
+            oof = [((w * a["inner"]["logp"] + (1 - w) * b["inner"]["logp"]).argmax(1) == a["inner"]["y"]).mean() for w in ff.WEIGHTS]
+            w = min((x for x, v in zip(ff.WEIGHTS, oof) if v >= max(oof) - 1e-12), key=lambda x: abs(x - 0.5))
+            y, s = a["test"]["y"], a["test"]["signer_ids"]
+            scores.append((ff.signer_macro(a["test"]["logp"].argmax(1), y, s), ff.signer_macro((w * a["test"]["logp"] + (1 - w) * b["test"]["logp"]).argmax(1), y, s)))
+        if scores:
+            alone, fused = np.array(scores).T
+            N["fewsigner_fusion"][name] = {"draws": len(scores), "keypoints_alone": float(alone.mean()), "fused": float(fused.mean()),
+                                           "draws_in_which_fusion_is_higher": int((fused > alone).sum())}
     N["fewsigner_configurations_scored"] = sorted(p.parent.name for p in paths.RUNS.glob("*/autsl-fs"))
 
     # every evaluation on held-out signers of the Ethiopian data that was logged
