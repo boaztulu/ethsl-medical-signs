@@ -1006,6 +1006,12 @@ def extra_numbers(runs):
             N["fewsigner_fusion"][name] = {"draws": len(scores), "keypoints_alone": float(alone.mean()), "fused": float(fused.mean()),
                                            "draws_in_which_fusion_is_higher": int((fused > alone).sum())}
     N["fewsigner_configurations_scored"] = sorted(p.parent.name for p in paths.RUNS.glob("*/autsl-fs"))
+    N["fewsigner_all_configurations"] = {}          # every configuration that was scored on the benchmark's unseen signers
+    for name in N["fewsigner_configurations_scored"]:
+        loaded = summarize_fewsigner.load(name)
+        if loaded:
+            per_draw = [float(np.mean([r["unseen"] for r in loaded[0][d].values()])) for d in sorted(loaded[0])]
+            N["fewsigner_all_configurations"][name] = {"draws": len(per_draw), "unseen": float(np.mean(per_draw)), "min": min(per_draw), "max": max(per_draw)}
 
     # every evaluation on held-out signers of the Ethiopian data that was logged
     log = [json.loads(line) for line in (paths.RUNS / "outer_test_log.jsonl").read_text().splitlines() if line.strip()]
