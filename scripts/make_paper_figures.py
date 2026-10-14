@@ -592,7 +592,7 @@ def fig_curves(out, runs):
 
 def fig_calibration(out, runs):
     show = [(name, NAMES[name]) for name in FOUR]
-    fig, axes = panels(1, 2, 3.0)
+    fig, axes = panels(1, 2, 2.7)
     N["calibration"] = {}
     for name, label in show:
         if name not in runs:
@@ -633,8 +633,6 @@ def fig_calibration(out, runs):
                 else:
                     where = {"xytext": (r + 3, -2), "ha": "left", "va": "top"}
                 axes[0].annotate(str(n_), (x_, y_), textcoords="offset points", color=MUTED, bbox=BACK, **where)
-            note(axes[0], "One point for each tenth of the confidence scale with at\nleast five clips; the area of a point and the number beside\n"
-                 f"it give the clips behind it. Expected calibration error {100 * ece:.1f}%.")
     axes[0].set_xlabel("Confidence: highest class probability (%)")
     axes[0].set_ylabel("Accuracy (%)")
     axes[0].set_title("(a) Reliability of the proposed model")
@@ -653,7 +651,6 @@ def fig_calibration(out, runs):
     axes[1].set_ylim(70, 100.6)
     axes[1].grid(axis="y")
     axes[1].legend(loc="lower left", borderaxespad=0.8, labelspacing=0.55, handlelength=2.6, **OPAQUE)
-    note(axes[1], "Clips are ranked by the confidence of the model; those\nleft unanswered would be referred to a person.\nThe vertical axis starts at 70%.")
     save(fig, out, "fig_calibration")
 
 
@@ -812,7 +809,7 @@ def draw_shortcuts(out, chance, recording, probes):
             (TWO_LINES[SCRATCH], probes["full_keypoints_from_scratch"], COLORS[SCRATCH], False),
             (TWO_LINES[PROPOSED], probes["full_keypoints_pretrained"], COLORS[PROPOSED], False)]
     bars = [b for b in bars if b[1] is not None]
-    fig, ax = panels(1, 1, 3.75, NARROW)
+    fig, ax = panels(1, 1, 3.0, NARROW)
     ax.barh(range(len(bars)), [100 * b[1] for b in bars], color=[b[2] for b in bars], height=0.62, zorder=2)
     for i, b in enumerate(bars):
         ax.text(100 * b[1] + 1.5, i, f"{100 * b[1]:.1f}", va="center_baseline", bbox=BACK)
@@ -828,10 +825,6 @@ def draw_shortcuts(out, chance, recording, probes):
     ax.spines["bottom"].set_bounds(0, 100)
     bar_grid(ax, "x")
     ax.set_xlabel("Top-1 accuracy on signers not trained on (%)")
-    note(ax, "Recording properties: clip length, backdrop, camera placement, body visibility and how\n"
-         "often each hand is found, given to a logistic regression. The second to fifth bars (orange)\n"
-         "leave out part or all of the sign; the two bars at the bottom use all keypoints. The second\n"
-         "bar is scored on held-out signers, the bars below it on validation signers in the training folds.")
     save(fig, out, "fig_shortcuts")
 
 
@@ -849,7 +842,7 @@ LADDER = [("conv_bigru_tuned", "Conv2D+BiGRU, tuned\n(MediaPipe landmarks)", COL
 def fig_fewsigner(out):
     loaded = {name: summarize_fewsigner.load(name) for name, _, _ in LADDER + [("crop_transformer_dino", "", "")]}
     N["fewsigner"] = {}
-    fig, axes = panels(1, 2, 4.0, gridspec_kw={"width_ratios": [1.45, 1]})
+    fig, axes = panels(1, 2, 3.6, gridspec_kw={"width_ratios": [1.45, 1]})
     ax = axes[0]
     labels, k = [], 0
     for name, label, color in LADDER:
@@ -906,8 +899,6 @@ def fig_fewsigner(out):
     legend_below(ax, [(Patch(color=COLORS[SCRATCH]), Patch(color=COLORS[PROPOSED])), Patch(color=CONTRAST)],
                  labels=["upper bar: clips as recorded", "lower bar: clips mirrored left to right"],
                  handler_map={tuple: HandlerTuple(ndivide=None, pad=0.2)}, handlelength=1.6, handleheight=0.9)
-    footnote(fig, "Public benchmark AUTSL: 100 signs, four training signers, 33 unseen signers. A row marked + adds one change to the row above it.\n"
-             "MediaPipe and RTMW are pose estimators; WLASL and ASL Citizen are datasets of American Sign Language.")
     save(fig, out, "fig_fewsigner")
     std = {}
     for name in ("kp_s_hm_wlasl_aslc", "kp_transformer_rtmw_hm"):
@@ -940,7 +931,7 @@ def fig_signers(out):
             "auroc_min": float(min(r["auroc"] for r in rs)), "auroc_max": float(max(r["auroc"] for r in rs)),
             "known_accepted": float(np.mean([x["known_accepted"] for x in t])), "withheld_declined": float(np.mean([x["withheld_declined"] for x in t])),
             "training_clips": rs[0]["training_clips"], "test_signers": rs[0]["test_signers"]}
-    fig, axes = panels(1, 2, 3.75)
+    fig, axes = panels(1, 2, 3.0)
     each = {"color": COLORS[PROPOSED], "marker": "o", "markersize": 3.4}          # the two series often coincide: an open square with the dot inside it shows both
     shared = {"color": CONTRAST, "linestyle": (0, (4, 2)), "marker": "s", "markersize": 6, "markerfacecolor": "white", "markeredgecolor": CONTRAST, "markeredgewidth": 1.0}
     for ax, key, ylabel, title in ((axes[0], "top1", "Top-1 accuracy on 30 unseen signers (%)", "(a) Recognising known signs"),
@@ -966,9 +957,6 @@ def fig_signers(out):
     axes[1].set_ylim(0.5, 1.0)
     axes[1].set_yticks([0.5, 0.75, 1.0], ["0.50\n(chance)", "0.75", "1.00"])
     axes[1].text(0.97, 0.05, "Series as in (a).", transform=axes[1].transAxes, ha="right", va="bottom", color=MUTED, bbox=BACK)
-    note(axes[0], "Proposed model on the public benchmark AUTSL. Points:\nmean of seven choices of the training signers; all seven\n"
-         "can be chosen in one way only, so the band closes there.\nThe accuracy axis starts at 70%.")
-    note(axes[1], "Withheld signs: a tenth of the 100 signs, left out of\ntraining and to be declined when shown; they are told\nfrom known signs by the highest class probability.")
     save(fig, out, "fig_signers")
 
 
@@ -1022,7 +1010,7 @@ def fig_openset(out):
 def draw_openset(out, grid, rocs, aurocs, t, n_runs):
     energy = "log-sum of logits (energy)"
     tint = {ro.SCORES[0]: COLORS[PROPOSED]}          # the score the recogniser uses; every other score is plain
-    fig, axes = panels(1, 3, 3.75, gridspec_kw={"width_ratios": [1.2, 0.8, 0.85]})
+    fig, axes = panels(1, 3, 3.1, gridspec_kw={"width_ratios": [1.2, 0.8, 0.85]})
     ax = axes[0]
     ax.plot([0, 100], [0, 100], color=CHANCE, linestyle=(0, (4, 2)), linewidth=0.9, label="chance")
     r = np.array(rocs[ro.SCORES[0]])
@@ -1042,7 +1030,6 @@ def draw_openset(out, grid, rocs, aurocs, t, n_runs):
     ax.set_title("(a) ROC curves")
     handles = ax.get_legend_handles_labels()[0]
     legend_below(ax, [(band, line), handles[1], handles[0]], labels=["highest probability", "energy", "chance"], handler_map={tuple: HandlerTuple(ndivide=1)})
-    note(ax, f"Lines: mean of {n_runs} runs.\nBand: lowest and highest run\nof the highest probability.", -72)
     ax = axes[1]
     names = {"highest probability": "Highest probability\n(used by the recogniser)", "highest logit": "Highest logit", "log-sum of logits (energy)": "Energy\n(log-sum of logits)",
              "cosine to nearest class centre": "Cosine to nearest\nclass centre", ro.SCORES[4]: "Distance to 5th nearest\ntraining clip",
@@ -1062,7 +1049,6 @@ def draw_openset(out, grid, rocs, aurocs, t, n_runs):
     bar_grid(ax, "x")
     ax.set_xlabel("Area under the ROC curve", loc="right")
     ax.set_title("(b) Seven familiarity scores")
-    note(ax, f"Bars: mean of {n_runs} runs.\nWhiskers: lowest and highest run.", -44)
     ax = axes[2]
     shares = ("0.95", "0.9", "0.8")
     y = np.arange(3)
@@ -1082,8 +1068,6 @@ def draw_openset(out, grid, rocs, aurocs, t, n_runs):
     ax.spines["bottom"].set_bounds(0, 100)
     ax.set_title("(c) Three thresholds")
     legend_below(ax, None, handlelength=1.0, handleheight=0.9)
-    footnote(fig, "Public benchmark AUTSL: 90 signs are trained from four signers and 10 are withheld; all clips scored are of unseen signers.\n"
-             "The thresholds of (c) are on the highest probability and are set on the clips of the training signers.")
     save(fig, out, "fig_openset")
 
 
