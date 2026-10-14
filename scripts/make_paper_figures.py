@@ -14,6 +14,7 @@ import json
 import re
 import subprocess
 import sys
+import textwrap
 import time
 from pathlib import Path
 
@@ -21,6 +22,11 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
+from matplotlib.legend_handler import HandlerTuple  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
+from matplotlib.transforms import Bbox, ScaledTranslation  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -31,17 +37,34 @@ import summarize_fewsigner  # noqa: E402
 from ethsl import data, datasets, folds, manifest, metrics, paths  # noqa: E402
 
 TAG = "v0.1"
-MODELS = [   # configuration, name in the paper, short name
-    ("kp_s_hm_wlasl_aslc_autsl", "Keypoint transformer, pretrained (proposed)", "KP-T pretrained"),
-    ("kp_transformer_rtmw", "Keypoint transformer, from scratch", "KP-T scratch"),
-    ("conv_bigru_tuned", "Conv2D+BiGRU, tuned recipe", "Conv-BiGRU tuned"),
-    ("conv_bigru_as_described", "Conv2D+BiGRU, as described", "Conv-BiGRU orig."),
-    ("gonfa_gru_tuned", "Stacked GRU, tuned recipe", "GRU tuned"),
+MODELS = [   # configuration, name in the figures, the same name on two lines
+    ("kp_s_hm_wlasl_aslc_autsl", "Keypoint transformer, pretrained (proposed)", "Keypoint transformer,\npretrained (proposed)"),
+    ("kp_transformer_rtmw", "Keypoint transformer, from scratch", "Keypoint transformer,\nfrom scratch"),
+    ("conv_bigru_tuned", "Conv2D+BiGRU, tuned", "Conv2D+BiGRU,\ntuned"),
+    ("conv_bigru_as_described", "Conv2D+BiGRU, as described", "Conv2D+BiGRU,\nas described"),
+    ("gonfa_gru_tuned", "Stacked GRU, tuned", "Stacked GRU,\ntuned"),
 ]
-COLORS = {"kp_s_hm_wlasl_aslc_autsl": "#0b6e4f", "kp_transformer_rtmw": "#4c9f70", "conv_bigru_tuned": "#3b6ea5",
-          "conv_bigru_as_described": "#7fa6c9", "gonfa_gru_tuned": "#9a9a9a"}
+NAMES = {name: label for name, label, _ in MODELS}
+TWO_LINES = {name: two for name, _, two in MODELS}
+PROPOSED, SCRATCH = "kp_s_hm_wlasl_aslc_autsl", "kp_transformer_rtmw"
+FOUR = [PROPOSED, SCRATCH, "conv_bigru_tuned", "conv_bigru_as_described"]
 T_975_DF4 = 2.776
 N = {}          # every number the paper quotes
+
+# One design for all figures. A colour has one meaning throughout.
+WIDTH, NARROW, EDGE = 6.38, 4.6, 0.06          # inches: the text width of the manuscript (16.2 cm), so that nothing is scaled in print; the margin inside a figure
+TITLE, LABEL, SMALL, CELL = 9, 8, 7.5, 6.5          # points: panel titles, axis labels, everything else, numbers in matrix cells
+FONTS = ["Liberation Sans", "Arial", "Helvetica", "Nimbus Sans", "DejaVu Sans"]
+COLORS = {PROPOSED: "#0B5D4B", SCRATCH: "#58A593", "conv_bigru_tuned": "#2C5F8A", "conv_bigru_as_described": "#8DB1D3", "gonfa_gru_tuned": "#8C9199"}
+CONTRAST = "#D9730D"               # the control in a comparison: random split, mirrored clips, inputs without the sign, withheld signs, a wrong answer
+INK, MUTED, GRID, CHANCE, PLAIN = "#1F2933", "#52606D", "#E4E7EB", "#9AA5B1", "#CBD2D9"     # PLAIN fills what has no role of its own
+DEEP = "#1F4E79"                   # dark end of the one sequential scale; also counts of clips and signs
+SEQUENTIAL = LinearSegmentedColormap.from_list("white_to_blue", ["#FFFFFF", DEEP])
+RIGHT_HAND, LEFT_HAND = COLORS["conv_bigru_tuned"], CONTRAST
+DASHED = (0, (5, 1.6))
+LINES = {PROPOSED: "-", SCRATCH: "-", "conv_bigru_tuned": DASHED, "conv_bigru_as_described": DASHED}     # the family of a model is also told by its line, for print without colour
+BACK = {"boxstyle": "square,pad=0.05", "facecolor": "white", "edgecolor": "none"}          # behind a number or a note inside a panel, so that no grid line runs through it
+OPAQUE = {"frameon": True, "facecolor": "white", "edgecolor": "none", "framealpha": 1, "borderpad": 0.3}     # the same for a legend inside a panel
 
 BODY_EDGES = [(5, 6), (5, 7), (7, 9), (6, 8), (8, 10), (5, 11), (6, 12), (11, 12)]
 HAND_EDGES = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (0, 9), (9, 10), (10, 11), (11, 12),
@@ -52,13 +75,103 @@ FACE_LINES = [(23, 39, False), (40, 44, False), (45, 49, False), (50, 53, False)
 
 def style():
     plt.rcParams.update({
-        "font.family": "DejaVu Sans", "font.size": 8, "axes.titlesize": 8.5, "axes.labelsize": 8, "legend.fontsize": 7,
-        "xtick.labelsize": 7.5, "ytick.labelsize": 7.5, "axes.spines.top": False, "axes.spines.right": False,
-        "axes.linewidth": 0.6, "xtick.major.width": 0.6, "ytick.major.width": 0.6, "lines.linewidth": 1.2,
-        "figure.dpi": 150, "savefig.bbox": "tight", "savefig.pad_inches": 0.03, "pdf.fonttype": 42})
+        "font.family": "sans-serif", "font.sans-serif": FONTS, "font.size": SMALL, "axes.titlesize": TITLE, "axes.titleweight": "bold",
+        "axes.titlelocation": "left", "axes.titlepad": 9, "axes.labelsize": LABEL, "legend.fontsize": SMALL, "xtick.labelsize": SMALL,
+        "ytick.labelsize": SMALL, "text.color": INK, "axes.labelcolor": INK, "axes.edgecolor": INK, "xtick.color": INK, "ytick.color": INK,
+        "axes.spines.top": False, "axes.spines.right": False, "axes.linewidth": 0.6, "xtick.major.width": 0.6, "ytick.major.width": 0.6,
+        "xtick.major.size": 2.5, "ytick.major.size": 2.5, "axes.axisbelow": True, "grid.color": GRID, "grid.linewidth": 0.6,
+        "lines.linewidth": 1.4, "legend.frameon": False, "legend.handlelength": 1.5, "legend.handletextpad": 0.5, "legend.labelspacing": 0.35,
+        "legend.columnspacing": 1.4, "legend.borderpad": 0, "figure.dpi": 150, "savefig.bbox": "standard", "pdf.fonttype": 42,
+        "text.hinting": "no_hinting"})          # text is then measured before saving as the PDF writer measures it
+
+
+def panels(rows, cols, height, width=WIDTH, **kw):
+    """Figure of exactly this size in inches; the layout engine fits the panels and whatever is written around them."""
+    fig, axes = plt.subplots(rows, cols, figsize=(width, height), layout="constrained", **kw)
+    fig.get_layout_engine().set(w_pad=EDGE, h_pad=0.05, wspace=0.05, hspace=0.04)
+    return fig, axes
+
+
+def footnote(fig, text):
+    """Small grey explanation under all panels of a figure; the layout engine keeps room for it."""
+    return fig.supxlabel(text, x=EDGE / fig.get_figwidth(), ha="left", fontsize=SMALL, color=MUTED, linespacing=1.25)
+
+
+def height_only(artist, ax):
+    """What is written under a panel takes room in the layout by its height alone. It may be wider than the panel;
+    were its width counted too, the layout engine would make the panel narrower for it, a little more at every drawing."""
+    measure = artist.get_tightbbox
+
+    def as_wide_as_the_panel(renderer=None):
+        box = measure(renderer)
+        return box if box is None or not box.width > 0 else Bbox.from_extents(ax.bbox.x0, box.y0, ax.bbox.x1, box.y1)
+    artist.get_tightbbox = as_wide_as_the_panel
+    return artist
+
+
+def note(ax, text, points=-30, above=False, **kw):
+    """Small grey explanation under a panel (or above it), so that the caption need not carry it."""
+    kw = {"fontsize": SMALL, "color": MUTED, "ha": "left", "va": "bottom" if above else "top", "linespacing": 1.25, "gid": "flush", **kw}
+    return height_only(ax.annotate(text, (0, 1 if above else 0), xycoords="axes fraction", xytext=(0, points), textcoords="offset points",
+                                   annotation_clip=False, **kw), ax)
+
+
+def legend_below(ax, handles, points=-32, **kw):
+    """Legend so many points under a panel; like the notes and the title it starts where the tick labels start (see flush_left)."""
+    drop = ScaledTranslation(0, points / 72, ax.figure.dpi_scale_trans)
+    legend = ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0, 0), bbox_transform=ax.transAxes + drop, borderaxespad=0, **kw)
+    legend.set_gid("flush")
+    return height_only(legend, ax)
+
+
+def bar_grid(ax, axis):
+    ax.grid(axis=axis)
+    ax.tick_params(axis="y" if axis == "x" else "x", length=0)
+
+
+def heat(ax, values, vmin, vmax, text, fontsize=SMALL, lines="white"):
+    """Cells shaded on the one sequential scale, with the value written in each (white on dark cells)."""
+    across, down = np.arange(values.shape[1] + 1) - 0.5, np.arange(values.shape[0] + 1) - 0.5
+    ax.pcolormesh(across, down, values, cmap=SEQUENTIAL, vmin=vmin, vmax=vmax, edgecolors=lines, linewidth=0.8)
+    for i, j in np.ndindex(*values.shape):
+        r, g, b, _ = SEQUENTIAL((values[i, j] - vmin) / (vmax - vmin))
+        ax.text(j, i, text(values[i, j]), ha="center", va="center_baseline", fontsize=fontsize,
+                color="white" if 0.299 * r + 0.587 * g + 0.114 * b < 0.50 else INK)
+    ax.set_ylim(down[-1], down[0])
+    ax.tick_params(length=0)
+    for s in ax.spines.values():
+        s.set_visible(False)
+
+
+def label_edge(fig, ax):
+    """From the left edge of a panel to where its tick labels start, in inches (negative). A length and not a share
+    of the panel, so that it holds however wide the layout makes the panel when the file is written."""
+    edge = ax.yaxis.get_tightbbox(fig.canvas.get_renderer())
+    return 0.0 if edge is None else min(0.0, edge.x0 - ax.bbox.x0) / fig.dpi
+
+
+def flush_left(fig):
+    """Titles, and the notes and legends under a panel, start where the tick labels of the panel start."""
+    fig.draw_without_rendering()
+    for ax in fig.axes:
+        if not ax.axison:
+            continue
+        shift = label_edge(fig, ax)
+        move = ScaledTranslation(shift, 0, fig.dpi_scale_trans)
+        if ax.get_title(loc="left"):
+            title = ax.set_title(ax.get_title(loc="left"))
+            title.set_transform(title.get_transform() + move)
+        for t in ax.texts:
+            if t.get_gid() == "flush":
+                t.xyann = (72 * shift, t.xyann[1])
+        legend = ax.get_legend()
+        if legend is not None and legend.get_gid() == "flush":
+            drop = (legend.get_bbox_to_anchor().y0 - ax.bbox.y0) / fig.dpi
+            legend.set_bbox_to_anchor((0, 0), transform=ax.transAxes + ScaledTranslation(shift, drop, fig.dpi_scale_trans))
 
 
 def save(fig, out, name):
+    flush_left(fig)
     fig.savefig(out / f"{name}.pdf")
     plt.close(fig)
     print("wrote", name, flush=True)
@@ -70,13 +183,12 @@ def softmax(z):
     return p / p.sum(axis=1, keepdims=True)
 
 
-SHORT_NAMES = {"I am passing stool mixed with blood": "stool mixed with blood"}
+SHORT_NAMES = {"I am passing stool mixed with blood": "stool mixed with blood", "night": "night (late night)"}      # the second keeps signs 2 and 3 apart
 
 
-def short(name, limit=26):
+def short(name):
     plain = re.sub(r"\s*\([^)]*\)", "", name).strip()
-    plain = SHORT_NAMES.get(plain, plain)
-    return plain if len(plain) <= limit else plain[: limit - 3].rstrip() + "..."
+    return SHORT_NAMES.get(plain, plain)
 
 
 # ---- the Ethiopian data ----------------------------------------------------------------------
@@ -163,21 +275,20 @@ def fig_dataset(out):
             "mediapipe_right": float(np.mean([mp[c]["present"][:, 3].mean() for c in mine])),
             "rtmw_left": float(np.mean([q["lh_found"].mean() for q in parts])),
             "rtmw_right": float(np.mean([q["rh_found"].mean() for q in parts]))}
-    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.7), gridspec_kw={"width_ratios": [1.25, 1.0, 1.25]})
+    fig, axes = panels(1, 3, 3.1, gridspec_kw={"width_ratios": [1.0, 1.45, 1.4]})
     ax = axes[0]
-    ax.imshow(counts, cmap="Greens", vmin=0, vmax=2.2 * counts.max(), aspect="auto")
-    for i in range(counts.shape[0]):
-        for j in range(counts.shape[1]):
-            ax.text(j, i, counts[i, j], ha="center", va="center", fontsize=6.5)
-    ax.set_xticks(range(len(signers)), [f"S{i + 1}" for i in range(len(signers))])
-    ax.set_yticks(range(len(classes)), [short(table[c]["english"], 24) for c in classes], fontsize=6.5)
+    heat(ax, counts, counts.min() - 3, counts.max() + 7, str)
+    ax.set_xticks(range(len(signers)), range(1, len(signers) + 1))
+    ax.set_yticks(range(len(classes)), [short(table[c]["english"]) + (" *" if table[c]["red_flag"] == "yes" else "") for c in classes])
+    ax.set_xlabel("Signer")
     ax.set_title("(a) Clips per sign and signer")
-    ax.tick_params(length=0)
-    for s in ax.spines.values():
-        s.set_visible(False)
+    note(ax, "* sign for an urgent symptom", -32)
     ax = axes[1]
-    ax.hist(seconds, bins=np.arange(1.0, 6.25, 0.25), color="#4c9f70", edgecolor="white", linewidth=0.4)
-    ax.axvline(np.median(seconds), color="k", linestyle="--", linewidth=0.8)
+    ax.hist(seconds, bins=np.arange(1.0, 6.25, 0.25), color=DEEP, edgecolor="white", linewidth=0.5)
+    ax.axvline(np.median(seconds), color=INK, linestyle=(0, (4, 2)), linewidth=0.9)
+    ax.set_ylim(0, 1.16 * ax.get_ylim()[1])
+    ax.text(np.median(seconds) + 0.12, 0.985 * ax.get_ylim()[1], f"median {np.median(seconds):.1f} s", va="top")
+    ax.grid(axis="y")
     ax.set_xlabel("Clip length (s)")
     ax.set_ylabel("Clips")
     ax.set_title("(b) Clip length")
@@ -186,49 +297,61 @@ def fig_dataset(out):
     by_type = collections.Counter(word(r["type"]) for r in table.values())
     used = collections.Counter(word(table[c]["type"]) for c in classes)
     order = [k for k, _ in by_type.most_common()]
-    ax.barh(range(len(order)), [by_type[k] for k in order], color="#cfd8dc")           # grey: annotated; green: evaluated (see caption)
-    ax.barh(range(len(order)), [used.get(k, 0) for k in order], color="#0b6e4f")
+    ax.barh(range(len(order)), [by_type[k] for k in order], color=SEQUENTIAL(0.22), height=0.62, label="annotated")
+    ax.barh(range(len(order)), [used.get(k, 0) for k in order], color=DEEP, height=0.62, label="evaluated here")
     for i, k in enumerate(order):
-        ax.text(by_type[k] + 0.6, i, f"{used.get(k, 0)} of {by_type[k]}", va="center", fontsize=6.5)
-    ax.set_xlim(0, max(by_type.values()) * 1.32)
+        ax.text(by_type[k] + 0.8, i, f"{used.get(k, 0)} of {by_type[k]}", va="center_baseline", bbox=BACK)
+    ax.set_xlim(0, max(by_type.values()) * 1.36)
     ax.set_yticks(range(len(order)), order)
     ax.invert_yaxis()
+    bar_grid(ax, "x")
     ax.set_xlabel("Signs")
     ax.set_title("(c) Vocabulary by sign type")
-    fig.tight_layout(w_pad=1.2)
+    legend_below(ax, None, ncol=2, handlelength=1.0, handleheight=0.9)
     save(fig, out, "fig_dataset")
+
+
+def skeleton_box(lm):
+    """Frame around everything the clip shows above the hips: left, top, right, bottom in pixels."""
+    k, s = lm["kpts"], lm["scores"]
+    keep = np.ones(133, bool)
+    keep[11:23] = False
+    pts = k[:, keep][s[:, keep] >= 3.0]
+    x0, y0, x1, y1 = pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()
+    pad = 0.08 * max(x1 - x0, y1 - y0)
+    return (x0 - pad, y0 - pad, x1 + pad, y1 + pad)
 
 
 def draw_skeleton(ax, lm, f, box=None, lw=1.0):
     size = np.asarray(lm["size"], float)
     k, s = lm["kpts"], lm["scores"]
     if box is None:
-        keep = np.ones(133, bool)
-        keep[11:23] = False
-        pts = k[:, keep][s[:, keep] >= 3.0]
-        x0, y0, x1, y1 = pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()
-        pad = 0.08 * max(x1 - x0, y1 - y0)
-        box = (x0 - pad, y0 - pad, x1 + pad, y1 + pad)
+        box = skeleton_box(lm)
     p, sc = k[f], s[f]
     for a, b in BODY_EDGES:
         if sc[a] >= 3.0 and sc[b] >= 3.0:
-            ax.plot([p[a, 0], p[b, 0]], [p[a, 1], p[b, 1]], color="#333333", linewidth=1.6 * lw, solid_capstyle="round")
+            ax.plot([p[a, 0], p[b, 0]], [p[a, 1], p[b, 1]], color=INK, linewidth=1.6 * lw, solid_capstyle="round")
     for a, b, closed in FACE_LINES:
         if (sc[a:b + 1] >= 3.0).all():
             idx = list(range(a, b + 1)) + ([a] if closed else [])
-            ax.plot(p[idx, 0], p[idx, 1], color="#999999", linewidth=0.6 * lw)
-    for start, wrist, color in ((91, 9, "#c0392b"), (112, 10, "#1f5fbf")):
+            ax.plot(p[idx, 0], p[idx, 1], color=CHANCE, linewidth=0.6 * lw)
+    for start, wrist, color in ((91, 9, LEFT_HAND), (112, 10, RIGHT_HAND)):
         if sc[start:start + 21].mean() < 3.5:
             continue
         if sc[wrist] >= 3.0:
-            ax.plot([p[wrist, 0], p[start, 0]], [p[wrist, 1], p[start, 1]], color="#333333", linewidth=1.6 * lw)
+            ax.plot([p[wrist, 0], p[start, 0]], [p[wrist, 1], p[start, 1]], color=INK, linewidth=1.6 * lw)
         for a, b in HAND_EDGES:
-            ax.plot([p[start + a, 0], p[start + b, 0]], [p[start + a, 1], p[start + b, 1]], color=color, linewidth=0.8 * lw)
+            ax.plot([p[start + a, 0], p[start + b, 0]], [p[start + a, 1], p[start + b, 1]], color=color, linewidth=0.9 * lw, solid_capstyle="round")
     ax.set_xlim(box[0], box[2])
     ax.set_ylim(box[3], box[1])
     ax.set_aspect("equal")
     ax.axis("off")
     return box, size
+
+
+def hand_handles():
+    return [Line2D([], [], color=RIGHT_HAND, linewidth=1.6, label="signer's right hand"),
+            Line2D([], [], color=LEFT_HAND, linewidth=1.6, label="signer's left hand")]
 
 
 def fig_keypoints(out):
@@ -241,17 +364,28 @@ def fig_keypoints(out):
         picks.append((c, clip))
     lms = data.load_landmarks([r for _, r in picks], spec.features / "rtmw")
     cols = 6
-    fig, axes = plt.subplots(len(picks), cols, figsize=(7.2, 1.4 * len(picks)))
+    boxes = [skeleton_box(lms[clip["clip_id"]]) for _, clip in picks]
+    widest = max(b[2] - b[0] for b in boxes)          # one scale for all rows: the same signer is drawn at the same size
+    boxes = [((b[0] + b[2] - widest) / 2, b[1], (b[0] + b[2] + widest) / 2, b[3]) for b in boxes]
+    edge, head, above, below = 0.04, 0.3, 0.24, 0.24          # inches: side margin, legend strip, room for a sign name, room for the frame numbers
+    cell = (WIDTH - 2 * edge) / cols
+    drawn = 0.8 * cell
+    heights = [drawn * (b[3] - b[1]) / widest for b in boxes]
+    total = head + sum(heights) + len(picks) * (above + below)
+    fig = plt.figure(figsize=(WIDTH, total))
+    fig.legend(handles=hand_handles(), loc="upper right", bbox_to_anchor=(1 - edge / WIDTH, 1 - 0.05 / total), ncol=2, borderaxespad=0)
+    fig.text(edge / WIDTH, 1 - 0.05 / total, "Signer 3. Keypoints only: the classifier receives these points and no image.", color=MUTED, va="top")
+    y = total - head
     for i, (c, clip) in enumerate(picks):
         lm = lms[clip["clip_id"]]
         frames = np.linspace(0.12, 0.88, cols) * (len(lm["kpts"]) - 1)
-        box = None
+        y -= above
+        fig.text(edge / WIDTH, (y + 0.05) / total, short(table[c]["english"]), fontsize=TITLE, fontweight="bold", va="bottom")
         for j, f in enumerate(frames.astype(int)):
-            box, _ = draw_skeleton(axes[i, j], lm, f, box)
-            if j == 0:
-                axes[i, j].text(0.0, 1.02, short(table[c]["english"], 40), transform=axes[i, j].transAxes, fontsize=7.5, fontweight="bold", va="bottom")
-            axes[i, j].text(0.5, -0.04, f"frame {f + 1}/{len(lm['kpts'])}", transform=axes[i, j].transAxes, fontsize=6, ha="center", va="top", color="#666666")
-    fig.subplots_adjust(wspace=0.02, hspace=0.6)
+            ax = fig.add_axes([(edge + j * cell + (cell - drawn) / 2) / WIDTH, (y - heights[i]) / total, drawn / WIDTH, heights[i] / total])
+            draw_skeleton(ax, lm, f, boxes[i])
+            ax.text(0.5, -0.03, f"frame {f + 1} of {len(lm['kpts'])}", transform=ax.transAxes, ha="center", va="top", color=MUTED)
+        y -= heights[i] + below
     save(fig, out, "fig_keypoints")
     N["keypoint_figure"] = {"signer": "Signer 3", "signs": [table[c]["english"] for c, _ in picks]}
 
@@ -259,43 +393,39 @@ def fig_keypoints(out):
 def fig_results(out, runs, m):
     spec, _, rows, classes, table = ethsl()
     order = [name for name, _, _ in MODELS if name in m]
-    labels = {name: label for name, label, _ in MODELS}
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.5), gridspec_kw={"width_ratios": [1.45, 1.0]})
+    fig, axes = panels(1, 2, 2.8, gridspec_kw={"width_ratios": [1.75, 1.0]})
     ax = axes[0]
-    y = np.arange(len(order))
     for i, name in enumerate(order):
         r = m[name]
         ax.barh(i, 100 * r["top1"], color=COLORS[name], height=0.62, zorder=2)
-        ax.errorbar(100 * r["top1"], i, xerr=100 * r["half_width"], color="k", capsize=2, linewidth=0.8, zorder=4)
-        ax.scatter([100 * v for v in r["per_signer"].values()], [i] * 5, s=9, color="white", edgecolor="k", linewidth=0.5, zorder=5)
+        ax.errorbar(100 * r["top1"], i, xerr=100 * r["half_width"], color=INK, capsize=2.5, linewidth=0.9, capthick=0.9, zorder=4)
+        ax.scatter([100 * v for v in r["per_signer"].values()], [i] * 5, s=13, color="white", edgecolor=INK, linewidth=0.6, zorder=5)
         split, _ = random_split(name, r["run"])
         if split is not None:
-            ax.scatter([100 * split], [i], marker="D", s=22, color="#d95f02", zorder=3, label="same model, random split" if i == 1 else None)
-        ax.text(103.5, i, f"{100 * r['top1']:.1f}", va="center", fontsize=7.5)
-    ax.axvline(100 / len(classes), color="#c0392b", linestyle=":", linewidth=0.9)
-    ax.text(100 / len(classes) + 1.2, -0.62, "guessing", color="#c0392b", fontsize=6.9, va="center")
-    ax.set_yticks(y, [labels[n] for n in order])
-    ax.set_xlim(0, 113)
+            ax.scatter([100 * split], [i + 0.31], marker="D", s=20, color=CONTRAST, edgecolor="white", linewidth=0.5, zorder=6)
+        ax.text(108, i, f"{100 * r['top1']:.1f}", va="center_baseline", ha="left")
+    ax.axvline(100 / len(classes), color=CHANCE, linestyle=(0, (4, 2)), linewidth=0.9, zorder=3)
+    ax.set_yticks(range(len(order)), [two for name, _, two in MODELS if name in m])
+    ax.set_xlim(0, 119)
     ax.set_xticks([0, 20, 40, 60, 80, 100])
+    ax.spines["bottom"].set_bounds(0, 100)
+    ax.set_ylim(len(order) - 0.5, -0.5)
+    bar_grid(ax, "x")
     ax.set_xlabel("Top-1 accuracy on held-out signers (%)")
-    ax.set_title("(a) Leave-one-signer-out accuracy", pad=14)
-    ax.scatter([], [], s=9, color="white", edgecolor="k", linewidth=0.5, label="one held-out signer")
-    ax.legend(frameon=False, loc="lower center", bbox_to_anchor=(0.45, 0.985), ncol=2, handletextpad=0.2, columnspacing=1.0, fontsize=6.9)
-    ax.set_ylim(len(order) - 0.45, -0.95)
+    ax.set_title("(a) Accuracy on held-out signers")
+    legend_below(ax, [
+        Line2D([], [], linestyle="none", marker="o", markersize=3.8, color="white", markeredgecolor=INK, markeredgewidth=0.6, label="one held-out signer"),
+        Line2D([], [], color=INK, linewidth=0.9, marker="|", markersize=5, markeredgewidth=0.9, label="95% interval over the five signers"),
+        Line2D([], [], linestyle="none", marker="D", markersize=4.2, color=CONTRAST, label="same model, random split of the clips"),
+        Line2D([], [], color=CHANCE, linestyle=(0, (4, 2)), linewidth=0.9, label=f"guessing ({100 / len(classes):.1f}%)")], ncol=2)
     ax = axes[1]
     grid = np.array([[100 * m[n]["per_signer"][s] for s in spec.main_signers] for n in order])
-    im = ax.imshow(grid, cmap="RdYlGn", vmin=55, vmax=100, aspect="auto")
-    for i in range(grid.shape[0]):
-        for j in range(grid.shape[1]):
-            ax.text(j, i, f"{grid[i, j]:.0f}", ha="center", va="center", fontsize=7)
-    ax.set_xticks(range(5), [f"S{i + 1}" for i in range(5)])
-    ax.set_yticks(range(len(order)), [s for n, _, s in MODELS if n in m], fontsize=7)
+    heat(ax, grid, 50, 100, lambda v: f"{v:.1f}")
+    ax.set_xticks(range(5), range(1, 6))
+    ax.set_yticks([])
     ax.set_xlabel("Held-out signer")
-    ax.set_title("(b) Accuracy by held-out signer (%)", pad=14)
-    ax.tick_params(length=0)
-    for s in ax.spines.values():
-        s.set_visible(False)
-    fig.tight_layout(w_pad=1.0)
+    ax.set_title("(b) Accuracy by signer (%)")
+    note(ax, "Rows: the models of (a),\nin the same order.\nDarker cells: higher accuracy.", -32)
     save(fig, out, "fig_results")
 
     gloss_by_signer = {s: next(iter(runs[order[0]]["seeds"].values()))[s]["y"] for s in spec.main_signers}
@@ -330,24 +460,41 @@ def fig_results(out, runs, m):
 
 def fig_confusion(out, m):
     _, _, _, classes, table = ethsl()
-    show = [("kp_s_hm_wlasl_aslc_autsl", "(a) Keypoint transformer, pretrained"), ("conv_bigru_tuned", "(b) Conv2D+BiGRU, tuned"),
+    show = [("kp_s_hm_wlasl_aslc_autsl", "(a) Keypoint transformer, pretrained (proposed)"), ("conv_bigru_tuned", "(b) Conv2D+BiGRU, tuned"),
             ("conv_bigru_as_described", "(c) Conv2D+BiGRU, as described")]
-    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.75), gridspec_kw={"width_ratios": [1, 1, 1]})
-    for ax, (name, title) in zip(axes, show):
+    fig, axes = panels(2, 2, 6.35)
+    for ax, (name, title) in zip(axes.flat, show):
         c = m[name]["confusion"]
         share = c / c.sum(axis=1, keepdims=True)
-        ax.imshow(share, cmap="Blues", vmin=0, vmax=1)
-        for i in range(len(classes)):
-            for j in range(len(classes)):
-                if share[i, j] >= 0.03:
-                    ax.text(j, i, f"{100 * share[i, j]:.0f}", ha="center", va="center", fontsize=6.2, color="white" if share[i, j] > 0.5 else "#222222")
-        ax.set_xticks(range(len(classes)), range(1, len(classes) + 1), fontsize=6.8)
-        ax.set_yticks(range(len(classes)), range(1, len(classes) + 1), fontsize=6.8)        # signs are numbered as in the table of signs
-        ax.set_title(title, fontsize=7.5)
-        ax.set_xlabel("Answer of the model (sign number)", fontsize=7)
-        ax.tick_params(length=0)
-    axes[0].set_ylabel("Sign shown (number)", fontsize=7)
-    fig.tight_layout(w_pad=0.6)
+        heat(ax, share, 0, 1, lambda v: f"{100 * v:.0f}" if v >= 0.03 else "", fontsize=CELL, lines=GRID)
+        ax.set_xticks(range(len(classes)), range(1, len(classes) + 1))
+        ax.set_yticks(range(len(classes)), range(1, len(classes) + 1))        # signs are numbered as in the table of signs
+        ax.set_title(title)
+        ax.set_xlabel("Answer of the model (sign number)")
+        ax.set_ylabel("Sign shown (sign number)")
+    ax = axes[1, 1]            # the key to the numbers, so that the matrices can be read without the table of signs
+    ax.axis("off")
+    ax.set_xlim(0, 1)
+    depth = len(classes) + 8.6          # the key is laid out in lines of text, one sign to a line
+    ax.set_ylim(depth - 0.4, -0.4)
+    fig.draw_without_rendering()            # the key starts under the title of the panel above it
+    move = ScaledTranslation(label_edge(fig, axes[0, 1]), 0, fig.dpi_scale_trans)
+    title = ax.set_title("(d) Sign numbers")
+    title.set_transform(title.get_transform() + move)
+    for i, c in enumerate(classes):
+        ax.text(0.07, i + 0.5, i + 1, ha="right", va="center_baseline", transform=ax.transData + move)
+        ax.text(0.11, i + 0.5, short(table[c]["english"]) + (" *" if table[c]["red_flag"] == "yes" else ""), va="center_baseline", transform=ax.transData + move)
+    for i, line in enumerate(("* sign for an urgent symptom", "Cells: per cent of the clips of the sign shown,", "over held-out signers and seeds.",
+                              "Values under 3% are not written.", "Each row adds up to 100.")):
+        ax.text(0, len(classes) + 1.0 + i + 0.4 * (i > 0), line, color=MUTED, va="center_baseline", transform=ax.transData + move)
+    scale = ax.inset_axes([0, 1.45 / depth, 0.5, 0.55 / depth], transform=ax.transAxes + move)
+    scale.imshow(np.linspace(0, 100, 101)[None], cmap=SEQUENTIAL, vmin=0, vmax=100, aspect="auto", extent=(0, 100, 0, 1))
+    scale.set_xticks([0, 50, 100], ["0", "50", "100% of the clips"])
+    scale.set_yticks([])
+    scale.tick_params(length=2, colors=MUTED)
+    for side in scale.spines.values():
+        side.set_visible(True)
+        side.set_color(GRID)
     save(fig, out, "fig_confusion")
     N["confusion_share"] = {"signs": [table[c]["english"] for c in classes],
                             "rows_shown_columns_answered": {name: (r["confusion"] / r["confusion"].sum(axis=1, keepdims=True)).tolist() for name, r in m.items()}}
@@ -363,16 +510,24 @@ def fig_per_class(out, m):
     _, _, _, classes, table = ethsl()
     order = [n for n in ("kp_s_hm_wlasl_aslc_autsl", "kp_transformer_rtmw", "conv_bigru_tuned", "conv_bigru_as_described") if n in m]
     recall = {n: np.diag(m[n]["confusion"]) / m[n]["confusion"].sum(axis=1) for n in order}
-    fig, ax = plt.subplots(figsize=(7.2, 2.4))
+    fig, ax = panels(1, 1, 3.7)
     x = np.arange(len(classes))
     width = 0.8 / len(order)
     for k, n in enumerate(order):
-        ax.bar(x + (k - (len(order) - 1) / 2) * width, 100 * recall[n], width, color=COLORS[n], label=[s for a, _, s in MODELS if a == n][0])
-    labels = [short(table[c]["english"], 22) + (" *" if table[c]["red_flag"] == "yes" else "") for c in classes]
-    ax.set_xticks(x, labels, rotation=32, ha="right", fontsize=6.5)
+        ax.bar(x + (k - (len(order) - 1) / 2) * width, 100 * recall[n], 0.88 * width, color=COLORS[n], label=TWO_LINES[n])
+    for i, v in enumerate(100 * recall[order[0]]):          # a number ends at the right edge of its bar, so that it reaches into the gap between the groups and not over a bar
+        ax.text(i - (len(order) - 1) / 2 * width + 0.44 * width, v + 0.8, f"{v:.0f}", ha="right", va="bottom", bbox=BACK)
+    labels = [short(table[c]["english"]) + (" *" if table[c]["red_flag"] == "yes" else "") for c in classes]
+    ax.set_xticks(x, labels, rotation=35, ha="right", rotation_mode="anchor")
+    ax.tick_params(axis="x", length=0)
+    ax.grid(axis="y")
     ax.set_ylabel("Recall on held-out signers (%)")
-    ax.set_ylim(0, 101)
-    ax.legend(frameon=False, ncol=4, loc="lower center", bbox_to_anchor=(0.5, 1.0))
+    ax.set_ylim(0, 108)
+    ax.set_yticks(range(0, 101, 20))
+    ax.spines["left"].set_bounds(0, 100)
+    ax.set_xlim(-0.75, len(classes) - 0.4)          # room on the left for the number of the first bar
+    fig.legend(loc="outside upper left", ncol=len(order), handlelength=1.0, handleheight=0.9, columnspacing=2.0)
+    note(ax, "Bars of a sign in the order of the legend. Numbers: recall of the proposed model. * sign for an urgent symptom.", 6, above=True)
     save(fig, out, "fig_per_class")
     N["per_class_recall"] = {n: {table[c]["english"]: float(recall[n][i]) for i, c in enumerate(classes)} for n in order}
     urgent = np.array([table[c]["red_flag"] == "yes" for c in classes])
@@ -391,9 +546,8 @@ def fig_per_class(out, m):
 
 
 def fig_curves(out, runs):
-    show = [("kp_s_hm_wlasl_aslc_autsl", "KP-T pretrained"), ("kp_transformer_rtmw", "KP-T scratch"), ("conv_bigru_tuned", "Conv-BiGRU tuned"),
-            ("conv_bigru_as_described", "Conv-BiGRU orig.")]
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.3), gridspec_kw={"width_ratios": [1.5, 1]})
+    show = [(name, NAMES[name]) for name in FOUR]
+    fig, axes = panels(1, 2, 3.0, gridspec_kw={"width_ratios": [1.3, 1]})
     ax = axes[0]
     N["epochs_selected"] = {}
     for name, label in show:
@@ -403,32 +557,42 @@ def fig_curves(out, runs):
         curves = [np.load(f).mean(axis=0) for f in sorted(base.glob("seed*/outer*/inner_curves.npy"))]
         longest = min(len(c) for c in curves)
         mean = np.mean([c[:longest] for c in curves], axis=0)
-        ax.plot(np.arange(1, longest + 1), 100 * mean, color=COLORS[name], label=label)
+        ax.plot(np.arange(1, longest + 1), 100 * mean, color=COLORS[name], linestyle=LINES[name], label=TWO_LINES[name])
         chosen = [r["selected_epochs"] for r in runs[name]["results"]]
         N["epochs_selected"][name] = {"min": int(min(chosen)), "median": float(np.median(chosen)), "max": int(max(chosen)),
                                       "epochs_to_90pct_of_final": int(np.argmax(mean >= 0.9 * mean[-5:].mean()) + 1)}
+    ax.grid(axis="y")
     ax.set_xlabel("Epoch")
-    ax.set_ylabel("Inner validation accuracy (%)")
-    ax.set_title("(a) Accuracy on validation signers (inner folds)")
-    ax.legend(frameon=False, loc="lower right")
+    ax.set_ylabel("Accuracy on validation signers (%)")
+    ax.set_title("(a) Validation accuracy during training")
+    ax.legend(loc="lower right", borderaxespad=0.8, labelspacing=0.55, handlelength=2.6, **OPAQUE)
     ax.set_ylim(0, 100)
+    ax.set_xlim(0, None)
+    note(ax, "Lines: mean over the folds and seeds. Conv2D+BiGRU, as\ndescribed, is trained for 60 epochs, the others for 100.")
     ax = axes[1]
-    data_ = [[r["selected_epochs"] for r in runs[n]["results"]] for n, _ in show if n in runs]
-    parts = ax.boxplot(data_, patch_artist=True, widths=0.55, medianprops={"color": "k"}, flierprops={"markersize": 2})
-    for patch, (n, _) in zip(parts["boxes"], [s for s in show if s[0] in runs]):
-        patch.set_facecolor(COLORS[n])
-        patch.set_alpha(0.8)
-    ax.set_xticks(range(1, len(data_) + 1), [l.replace(" ", "\n", 1) for n, l in show if n in runs], fontsize=6.5)
-    ax.set_ylabel("Epochs chosen per fold")
+    shown = [n for n, _ in show if n in runs]
+    data_ = [[r["selected_epochs"] for r in runs[n]["results"]] for n in shown]
+    parts = ax.boxplot(data_, orientation="horizontal", patch_artist=True, widths=0.5, whis=(0, 100), medianprops={"linewidth": 0},
+                       boxprops={"linewidth": 0}, whiskerprops={"linewidth": 1.0}, capprops={"linewidth": 1.0})
+    for k, n in enumerate(shown):
+        parts["boxes"][k].set_facecolor(COLORS[n])
+        for line in parts["whiskers"][2 * k:2 * k + 2] + parts["caps"][2 * k:2 * k + 2]:
+            line.set_color(COLORS[n])
+        ax.scatter([np.median(data_[k])], [k + 1], s=14, color="white", edgecolor=INK, linewidth=0.6, zorder=4)      # a dot can be read at the edge of a box, a line cannot
+        ax.text(max(data_[k]) + 3, k + 1, f"{np.median(data_[k]):.0f}", va="center_baseline", bbox=BACK)
+    ax.set_yticks(range(1, len(shown) + 1), [two for n, _, two in MODELS if n in shown])
+    ax.invert_yaxis()
+    ax.set_xlim(0, 1.14 * max(max(d) for d in data_))
+    bar_grid(ax, "x")
+    ax.set_xlabel("Epochs chosen for a fold")
     ax.set_title("(b) Training length chosen")
-    fig.tight_layout(w_pad=1.0)
+    note(ax, "Box: middle half of the folds. White dot and\nnumber: median. Whiskers: lowest and highest.")
     save(fig, out, "fig_curves")
 
 
 def fig_calibration(out, runs):
-    show = [("kp_s_hm_wlasl_aslc_autsl", "KP-T pretrained"), ("kp_transformer_rtmw", "KP-T scratch"), ("conv_bigru_tuned", "Conv-BiGRU tuned"),
-            ("conv_bigru_as_described", "Conv-BiGRU orig.")]
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.4))
+    show = [(name, NAMES[name]) for name in FOUR]
+    fig, axes = panels(1, 2, 3.0)
     N["calibration"] = {}
     for name, label in show:
         if name not in runs:
@@ -446,36 +610,56 @@ def fig_calibration(out, runs):
         order = np.argsort(-conf)
         coverage = np.arange(1, len(conf) + 1) / len(conf)
         acc = np.cumsum(ok[order]) / np.arange(1, len(conf) + 1)
-        axes[1].plot(100 * coverage, 100 * acc, color=COLORS[name], label=label)
+        axes[1].plot(100 * coverage, 100 * acc, color=COLORS[name], linestyle=LINES[name], label=TWO_LINES[name])
         at = {f"{int(100 * c)}": float(acc[int(np.ceil(c * len(conf))) - 1]) for c in (0.5, 0.8, 0.9, 1.0)}
         N["calibration"][name] = {"ece": float(ece), "mean_confidence": float(conf.mean()), "accuracy_pooled": float(ok.mean()), "accuracy_at_coverage": at}
         if name == "kp_s_hm_wlasl_aslc_autsl":
-            xs = [conf[which == b].mean() for b in range(10) if (which == b).sum() >= 5]
-            ys = [ok[which == b].mean() for b in range(10) if (which == b).sum() >= 5]
+            xs = [100 * conf[which == b].mean() for b in range(10) if (which == b).sum() >= 5]
+            ys = [100 * ok[which == b].mean() for b in range(10) if (which == b).sum() >= 5]
             ns = [(which == b).sum() for b in range(10) if (which == b).sum() >= 5]
-            axes[0].plot([0, 1], [0, 1], color="#999999", linestyle="--", linewidth=0.8)
-            axes[0].plot(xs, ys, marker="o", markersize=3.5, color=COLORS[name])
-            for k, (x_, y_, n_) in enumerate(zip(xs, ys, ns)):
-                last = k == len(xs) - 1
-                axes[0].text(x_ + (0.015 if last else -0.015), y_ - 0.02, str(n_), fontsize=6.8, ha="left" if last else "right", va="top", color="#555555")
-            axes[0].set_title(f"(a) Reliability of the proposed model (ECE {100 * ece:.1f}%)")
-    axes[0].set_xlabel("Confidence (highest class probability)")
-    axes[0].set_ylabel("Accuracy")
-    axes[0].set_xlim(0, 1.02)
-    axes[0].set_ylim(0, 1.05)
-    axes[1].set_xlabel("Share of clips answered, most confident first (%)")
-    axes[1].set_ylabel("Accuracy on answered clips (%)")
-    axes[1].set_title("(b) Accuracy when low-confidence clips are referred")
-    axes[1].set_ylim(75, 100.5)
-    axes[1].legend(frameon=False, loc="lower left")
-    fig.tight_layout(w_pad=1.2)
+            axes[0].plot([0, 100], [0, 100], color=CHANCE, linestyle=(0, (4, 2)), linewidth=0.9, label="confidence equal to accuracy")
+            size = [14 + 120 * n_ / max(ns) for n_ in ns]          # the area of a point grows with its clips, so that a point of few clips weighs little
+            axes[0].plot(xs, ys, color=COLORS[name], linewidth=0.9, zorder=2)
+            axes[0].scatter(xs, ys, s=size, color=COLORS[name], edgecolor="white", linewidth=0.6, zorder=3)
+            for k, (x_, y_, n_) in enumerate(zip(xs, ys, ns)):          # each number goes where neither the curve nor the diagonal passes
+                rising = k > 0 and y_ > ys[k - 1] + 5
+                r = np.sqrt(size[k] / np.pi)
+                if k == len(xs) - 1 or ys[k + 1] < y_ - 5:
+                    where = {"xytext": (0, r + 2.5), "ha": "center", "va": "bottom"}
+                elif not rising:
+                    where = {"xytext": (0, -r - 3.5), "ha": "center", "va": "top"}
+                elif y_ >= x_:
+                    where = {"xytext": (-r - 2, 2), "ha": "right", "va": "bottom"}
+                else:
+                    where = {"xytext": (r + 3, -2), "ha": "left", "va": "top"}
+                axes[0].annotate(str(n_), (x_, y_), textcoords="offset points", color=MUTED, bbox=BACK, **where)
+            note(axes[0], "One point for each tenth of the confidence scale with at\nleast five clips; the area of a point and the number beside\n"
+                 f"it give the clips behind it. Expected calibration error {100 * ece:.1f}%.")
+    axes[0].set_xlabel("Confidence: highest class probability (%)")
+    axes[0].set_ylabel("Accuracy (%)")
+    axes[0].set_title("(a) Reliability of the proposed model")
+    axes[0].set_xlim(0, 102)
+    axes[0].set_ylim(0, 116)
+    axes[0].set_yticks([0, 20, 40, 60, 80, 100])
+    axes[0].spines["left"].set_bounds(0, 100)
+    axes[0].grid(True)
+    axes[0].legend(handles=[Line2D([], [], color=COLORS[PROPOSED], linewidth=0.9, marker="o", markersize=5, markeredgecolor="white", markeredgewidth=0.6,
+                                   label=TWO_LINES[PROPOSED]), axes[0].get_legend_handles_labels()[0][0]],
+                   loc="upper left", borderaxespad=0.5, labelspacing=0.55, **OPAQUE)
+    axes[1].set_xlabel("Clips answered, most confident first (%)")
+    axes[1].set_ylabel("Accuracy on the answered clips (%)")
+    axes[1].set_title("(b) Referring low-confidence clips")
+    axes[1].set_xlim(0, 100)
+    axes[1].set_ylim(70, 100.6)
+    axes[1].grid(axis="y")
+    axes[1].legend(loc="lower left", borderaxespad=0.8, labelspacing=0.55, handlelength=2.6, **OPAQUE)
+    note(axes[1], "Clips are ranked by the confidence of the model; those\nleft unanswered would be referred to a person.\nThe vertical axis starts at 70%.")
     save(fig, out, "fig_calibration")
 
 
 def fig_examples(out, runs):
     spec, _, rows, classes, table = ethsl()
-    show = [("kp_s_hm_wlasl_aslc_autsl", "KP-T pretrained"), ("kp_transformer_rtmw", "KP-T scratch"), ("conv_bigru_tuned", "Conv-BiGRU tuned"),
-            ("conv_bigru_as_described", "Conv-BiGRU orig.")]
+    show = [(name, two) for name, _, two in MODELS if name in FOUR]
     seed = "seed0"
     by_clip = {}
     for name, _ in show:
@@ -496,44 +680,53 @@ def fig_examples(out, runs):
         picks.append((clip, why))
     row_of = {r["clip_id"]: r for r in rows}
     lms = data.load_landmarks([row_of[c] for c, _ in picks], spec.features / "rtmw")
-    fig = plt.figure(figsize=(7.2, 1.55 * len(picks)))
-    gs = fig.add_gridspec(len(picks), 6, width_ratios=[0.5, 0.5, 1, 1, 1, 1], wspace=0.16, hspace=0.72, left=0.01, right=0.99, top=0.93, bottom=0.09)
+    edge, left, gap, head, row, between, foot = 0.04, 1.2, 0.12, 0.5, 1.32, 0.22, 0.7      # inches: a table of three recordings by four models
+    pitch = (WIDTH - 2 * edge - left - gap) / len(show)
+    total = head + len(picks) * row + (len(picks) - 1) * between + foot
+    fig = plt.figure(figsize=(WIDTH, total))
+    place = lambda x, y, w, h: fig.add_axes([x / WIDTH, y / total, w / WIDTH, h / total])      # noqa: E731
+    for x, label in [(edge, "Held-out recording\n(two frames)")] + [(edge + left + gap + j * pitch, label) for j, (_, label) in enumerate(show)]:
+        for k, line in enumerate(label.split("\n")):          # line by line, so that the second lines stand on one baseline whatever their letters
+            fig.text(x / WIDTH, 1 - (0.17 + 0.15 * k) / total, line, fontsize=LABEL, fontweight="bold", va="baseline")
     N["examples"] = []
     for i, (clip, why) in enumerate(picks):
         lm = lms[clip]
         truth = truth_of(clip)
+        top_of_row = total - head - i * (row + between)
+        fig.add_artist(Line2D([edge / WIDTH, 1 - edge / WIDTH], [(top_of_row + 0.1) / total] * 2, color=GRID, linewidth=0.8))
+        fig.text(edge / WIDTH, top_of_row / total, short(table[classes[truth]]["english"]), fontsize=LABEL, fontweight="bold", va="top")
+        fig.text(edge / WIDTH, (top_of_row - 0.16) / total, f"Signer {row_of[clip]['signer_id'] + 1}\n" + textwrap.fill(why, 24), color=MUTED, va="top", linespacing=1.25)
         box = None
         for j, frac in enumerate((0.35, 0.65)):
-            ax = fig.add_subplot(gs[i, j])
+            ax = place(edge + j * left / 2, top_of_row - row, left / 2 - 0.05, row - 0.6)
+            ax.set_anchor("S")
             box, _ = draw_skeleton(ax, lm, int(frac * (len(lm["kpts"]) - 1)), box, lw=0.9)
-            if j == 0:                       # placed from the grid cell: the drawing's own box changes height with the pose
-                cell = gs[i, 0].get_position(fig)
-                fig.text(cell.x0, cell.y1 + 0.022, f"Sign shown: {short(table[classes[truth]]['english'], 34)}, Signer {row_of[clip]['signer_id'] + 1}   ({why})",
-                         fontsize=7.4, fontweight="bold", va="bottom")
         entry = {"clip_case": why, "shown": table[classes[truth]]["english"], "signer": f"Signer {row_of[clip]['signer_id'] + 1}", "answers": {}}
-        for j, (name, label) in enumerate(show):
-            ax = fig.add_subplot(gs[i, 2 + j])
+        for j, (name, _) in enumerate(show):
+            ax = place(edge + left + gap + j * pitch, top_of_row - row, pitch - 0.05, row)
             p = by_clip[clip][name][0]
             top = np.argsort(-p)[:3]
-            colors = ["#18791a" if t == truth else ("#c0271b" if k == 0 else "#9aa5ae") for k, t in enumerate(top)]
-            ax.barh(range(3), 100 * p[top], color=colors, height=0.42)
+            colors = [COLORS[PROPOSED] if t == truth else (CONTRAST if k == 0 else PLAIN) for k, t in enumerate(top)]
+            ax.barh(np.arange(3) + 0.2, 100 * p[top], color=colors, height=0.32, zorder=2)
             for k, t in enumerate(top):
-                own = dict(color="#18791a" if t == truth else "#222222", fontweight="bold" if t == truth else "normal")
-                ax.text(0, k - 0.27, short(table[classes[t]]['english'], 22), fontsize=6.8, va="bottom", ha="left", **own)
-                inside = p[t] > 0.8
-                ax.text(100 * p[t] + (-2 if inside else 2), k, f"{100 * p[t]:.0f}%", fontsize=6.8, va="center_baseline", ha="right" if inside else "left",
-                        color="white" if inside else own["color"], fontweight=own["fontweight"])
-            ax.set_ylim(2.5, -1.3)
-            ax.text(100, -1.02, label, fontsize=6.8, ha="right", va="center", color="#555555", style="italic")
-            ax.set_xlim(0, 100)
+                weight = "bold" if t == truth else "normal"
+                ax.annotate(short(table[classes[t]]["english"]), (0, k - 0.04), xytext=(3, 0), textcoords="offset points", va="bottom", ha="left", fontweight=weight)
+                ax.text(100 * p[t] + 3, k + 0.2, f"{100 * p[t]:.0f}%", va="center_baseline", ha="left", fontweight=weight)
+            ax.set_ylim(2.5, -0.5)
+            ax.set_xlim(0, 134)
             ax.set_yticks([])
             ax.set_xticks([0, 50, 100])
-            ax.tick_params(axis="x", labelsize=6.8, length=2)
-            ax.spines["left"].set_visible(False)
-            if i == len(picks) - 1:
-                ax.set_xlabel("Probability (%)", fontsize=6.9)
+            ax.spines["bottom"].set_bounds(0, 100)
+            ax.spines["bottom"].set_visible(i == len(picks) - 1)
+            ax.tick_params(axis="x", length=2.5 if i == len(picks) - 1 else 0, labelbottom=i == len(picks) - 1)
             entry["answers"][name] = [{"sign": table[classes[t]]["english"], "p": float(p[t])} for t in top]
         N["examples"].append(entry)
+    panels_left = (edge + left + gap) / WIDTH
+    fig.text(panels_left, (foot - 0.22) / total, "Probability of the three most probable signs (%)", fontsize=LABEL, va="top")
+    fig.legend(handles=[Patch(color=COLORS[PROPOSED], label="the sign shown (name in bold)"), Patch(color=CONTRAST, label="wrong first answer"),
+                        Patch(color=PLAIN, label="another sign")],
+               loc="lower left", bbox_to_anchor=(panels_left, 0.05 / total), ncol=3, borderaxespad=0, handlelength=1.0, handleheight=0.9)
+    fig.legend(handles=hand_handles(), loc="lower left", bbox_to_anchor=(edge / WIDTH, 0.05 / total), ncol=1, borderaxespad=0)
     save(fig, out, "fig_examples")
 
 
@@ -607,40 +800,56 @@ def fig_shortcuts(out, m):
                       "autsl_100_class_head_and_shoulders_only": autsl("probe_kp_head_shoulders"),
                       "autsl_100_class_without_hands": autsl("ablate_kp_no_hands"), "autsl_chance": 0.01,
                       "autsl_head_and_shoulders_only_13_signs_at_a_time": autsl_thirteen("probe_kp_head_shoulders")}
-    bars = [("Guessing", 1 / len(classes), "#bbbbbb"),
-            ("Recording properties only\n(no keypoints of the sign)", floor["all of the above"], "#d95f02"),
-            ("Head and shoulders only", probes["head_and_shoulders_only"], "#d95f02"),
-            ("Face crop only", probes["face_crop_only"], "#d95f02"),
-            ("Keypoints without hands", probes["keypoints_without_hands"], "#e6ab02"),
-            ("Full keypoints, from scratch", probes["full_keypoints_from_scratch"], "#4c9f70"),
-            ("Full keypoints, pretrained", probes["full_keypoints_pretrained"], "#0b6e4f")]
+    draw_shortcuts(out, 1 / len(classes), floor["all of the above"], probes)
+
+
+def draw_shortcuts(out, chance, recording, probes):
+    bars = [("Guessing", chance, CHANCE, False),          # label, accuracy, colour, whether the input has no keypoints of arms or hands
+            ("Recording properties only\n(scored on held-out signers)", recording, CONTRAST, True),
+            ("Head and shoulders only", probes["head_and_shoulders_only"], CONTRAST, True),
+            ("Face crop only", probes["face_crop_only"], CONTRAST, True),
+            ("Keypoints without hands", probes["keypoints_without_hands"], CONTRAST, False),
+            (TWO_LINES[SCRATCH], probes["full_keypoints_from_scratch"], COLORS[SCRATCH], False),
+            (TWO_LINES[PROPOSED], probes["full_keypoints_pretrained"], COLORS[PROPOSED], False)]
     bars = [b for b in bars if b[1] is not None]
-    fig, ax = plt.subplots(figsize=(4.6, 2.3))
-    ax.barh(range(len(bars)), [100 * b[1] for b in bars], color=[b[2] for b in bars], height=0.62)
+    fig, ax = panels(1, 1, 3.75, NARROW)
+    ax.barh(range(len(bars)), [100 * b[1] for b in bars], color=[b[2] for b in bars], height=0.62, zorder=2)
     for i, b in enumerate(bars):
-        ax.text(100 * b[1] + 1.2, i, f"{100 * b[1]:.1f}", va="center", fontsize=7)
-    ax.set_yticks(range(len(bars)), [b[0] for b in bars], fontsize=7)
+        ax.text(100 * b[1] + 1.5, i, f"{100 * b[1]:.1f}", va="center_baseline", bbox=BACK)
+    grouped = [i for i, b in enumerate(bars) if b[3]]
+    if grouped:
+        x, lo, hi = 84, min(grouped) - 0.31, max(grouped) + 0.31
+        ax.plot([x - 1.5, x, x, x - 1.5], [lo, lo, hi, hi], color=MUTED, linewidth=0.8, solid_capstyle="butt")
+        ax.text(x + 2, (lo + hi) / 2, "no keypoints\nof arms\nor hands", color=MUTED, va="center", linespacing=1.25, bbox=BACK)
+    ax.set_yticks(range(len(bars)), [b[0] for b in bars])
     ax.invert_yaxis()
-    ax.set_xlim(0, 108)
-    ax.set_xlabel("Accuracy on signers not trained on (%)")
+    ax.set_xlim(0, 112)
+    ax.set_xticks([0, 20, 40, 60, 80, 100])
+    ax.spines["bottom"].set_bounds(0, 100)
+    bar_grid(ax, "x")
+    ax.set_xlabel("Top-1 accuracy on signers not trained on (%)")
+    note(ax, "Recording properties: clip length, backdrop, camera placement, body visibility and how\n"
+         "often each hand is found, given to a logistic regression. The second to fifth bars (orange)\n"
+         "leave out part or all of the sign; the two bars at the bottom use all keypoints. The second\n"
+         "bar is scored on held-out signers, the bars below it on validation signers in the training folds.")
     save(fig, out, "fig_shortcuts")
 
 
 # ---- the public benchmark ---------------------------------------------------------------------
-LADDER = [("conv_bigru_tuned", "Conv2D+BiGRU, tuned\n(MediaPipe landmarks)", "#3b6ea5"),
-          ("kp_transformer_mediapipe", "Keypoint transformer\n(MediaPipe)", "#a6c8b0"),
-          ("kp_transformer_rtmw", "Keypoint transformer\n(RTMW)", "#8fbf9f"),
-          ("kp_transformer_rtmw_flip", "+ mirrored clips", "#6fb089"),
-          ("kp_transformer_rtmw_hm", "+ head as movement", "#4c9f70"),
-          ("kp_s_hm_wlasl", "+ pretraining on\nWLASL", "#2f8a5f"),
-          ("kp_s_hm_wlasl_aslc", "+ ASL Citizen\n(proposed)", "#0b6e4f"),
-          ("kp_m_hm_wlasl_aslc", "larger encoder", "#7a7a7a")]
+LADDER = [("conv_bigru_tuned", "Conv2D+BiGRU, tuned\n(MediaPipe landmarks)", COLORS["conv_bigru_tuned"]),          # the colour says how the model was trained
+          ("kp_transformer_mediapipe", "Keypoint transformer\n(MediaPipe landmarks)", COLORS[SCRATCH]),
+          ("kp_transformer_rtmw", "Keypoint transformer\n(RTMW keypoints)", COLORS[SCRATCH]),
+          ("kp_transformer_rtmw_flip", "+ mirrored clips in training", COLORS[SCRATCH]),
+          ("kp_transformer_rtmw_hm", "+ head as movement", COLORS[SCRATCH]),
+          ("kp_s_hm_wlasl", "+ pretraining on WLASL", COLORS[PROPOSED]),
+          ("kp_s_hm_wlasl_aslc", "+ pretraining on ASL Citizen\n(proposed)", COLORS[PROPOSED]),
+          ("kp_m_hm_wlasl_aslc", "Proposed, with a\nlarger encoder", COLORS[PROPOSED])]
 
 
 def fig_fewsigner(out):
     loaded = {name: summarize_fewsigner.load(name) for name, _, _ in LADDER + [("crop_transformer_dino", "", "")]}
     N["fewsigner"] = {}
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.9), gridspec_kw={"width_ratios": [1.7, 1]})
+    fig, axes = panels(1, 2, 4.0, gridspec_kw={"width_ratios": [1.45, 1]})
     ax = axes[0]
     labels, k = [], 0
     for name, label, color in LADDER:
@@ -650,9 +859,9 @@ def fig_fewsigner(out):
         per_draw = np.array([np.mean([r["unseen"] for r in runs_[d].values()]) for d in sorted(runs_)])
         mirrored = np.array([np.mean([r["mirrored"] for r in runs_[d].values()]) for d in sorted(runs_)])
         inner = np.array([np.mean([r["inner"] for r in runs_[d].values()]) for d in sorted(runs_)])
-        ax.bar(k, 100 * per_draw.mean(), color=color, width=0.68, zorder=2)
-        ax.scatter(np.full(len(per_draw), k) + np.linspace(-0.18, 0.18, len(per_draw)), 100 * per_draw, s=7, color="white", edgecolor="k", linewidth=0.4, zorder=3)
-        ax.text(k, 100 * per_draw.max() + 1.5, f"{100 * per_draw.mean():.1f}", ha="center", fontsize=7)
+        ax.barh(k, 100 * per_draw.mean(), color=color, height=0.66, zorder=2)
+        ax.scatter(100 * per_draw, np.full(len(per_draw), k) + np.linspace(-0.2, 0.2, len(per_draw)), s=9, color="white", edgecolor=INK, linewidth=0.5, zorder=3)
+        ax.text(100 * per_draw.max() + 2.5, k, f"{100 * per_draw.mean():.1f}", va="center_baseline", bbox=BACK)
         labels.append(label)
         N["fewsigner"][name] = {"draws": len(per_draw), "unseen": float(per_draw.mean()), "sd_over_draws": float(per_draw.std(ddof=1)),
                                 "min": float(per_draw.min()), "max": float(per_draw.max()), "inner_validation": float(inner.mean()),
@@ -663,21 +872,42 @@ def fig_fewsigner(out):
         runs_ = loaded["crop_transformer_dino"][0]
         per_draw = np.array([np.mean([r["unseen"] for r in runs_[d].values()]) for d in sorted(runs_)])
         N["fewsigner"]["crop_transformer_dino"] = {"draws": len(per_draw), "unseen": float(per_draw.mean()), "min": float(per_draw.min()), "max": float(per_draw.max())}
-    ax.set_xticks(range(len(labels)), labels, rotation=38, ha="right", fontsize=6.3)
-    ax.set_ylabel("Top-1 accuracy (%)")
-    ax.set_ylim(40, 95)
-    ax.set_title("(a) Four training signers, 100 signs, 33 unseen signers")
+    ax.set_yticks(range(len(labels)), labels)
+    for tick in ax.get_yticklabels():          # three rows have the colour of pretraining; the proposed one of them is set in bold
+        tick.set_fontweight("bold" if "(proposed)" in tick.get_text() else "normal")
+    ax.set_ylim(len(labels) - 0.5, -0.5)
+    ax.set_xlim(0, 104)
+    ax.set_xticks([0, 20, 40, 60, 80, 100])
+    bar_grid(ax, "x")
+    ax.set_xlabel("Top-1 accuracy on unseen signers (%)")
+    ax.set_title("(a) Accuracy as the recogniser is built up")
+    legend_below(ax, [Patch(color=COLORS["conv_bigru_tuned"], label="Conv2D+BiGRU, tuned"), Patch(color=COLORS[SCRATCH], label="Keypoint transformer, from scratch"),
+                      Patch(color=COLORS[PROPOSED], label="Keypoint transformer, pretrained"),
+                      Line2D([], [], linestyle="none", marker="o", markersize=3.4, color="white", markeredgecolor=INK, markeredgewidth=0.5,
+                             label="one draw of four training signers")], ncol=2, handlelength=1.0, handleheight=0.9)
     ax = axes[1]
-    pairs = [(n, l.replace("\n", " ")) for n, l, _ in LADDER if n in N["fewsigner"] and N["fewsigner"][n]["mirrored_test"] is not None][:5]
-    x = np.arange(len(pairs))
-    ax.bar(x - 0.2, [100 * N["fewsigner"][n]["unseen"] for n, _ in pairs], 0.4, color="#4c9f70", label="clips as recorded")
-    ax.bar(x + 0.2, [100 * N["fewsigner"][n]["mirrored_test"] for n, _ in pairs], 0.4, color="#d95f02", label="clips mirrored left-right")
-    ax.set_xticks(x, [l.replace("Keypoint transformer", "KP-T") for _, l in pairs], rotation=38, ha="right", fontsize=6.3)
-    ax.set_ylim(40, 103)
-    ax.set_ylabel("Top-1 accuracy (%)")
-    ax.set_title("(b) Robustness to the signing hand")
-    ax.legend(frameon=False, loc="upper left", ncol=1, fontsize=6.3, borderaxespad=0.2)
-    fig.tight_layout(w_pad=1.0)
+    rows_ = [n for n, _, _ in LADDER if n in N["fewsigner"]]
+    tint = {n: color for n, _, color in LADDER}
+    for k, n in enumerate(rows_):
+        as_recorded, mirrored = N["fewsigner"][n]["unseen"], N["fewsigner"][n]["mirrored_test"]
+        if mirrored is None:
+            ax.text(2, k, "not tested on mirrored clips", color=MUTED, va="center_baseline", bbox=BACK)
+            continue
+        ax.barh([k - 0.17, k + 0.17], [100 * as_recorded, 100 * mirrored], color=[tint[n], CONTRAST], height=0.3, zorder=2)
+        ax.text(100 * as_recorded + 2.5, k - 0.17, f"{100 * as_recorded:.1f}", va="center_baseline", bbox=BACK)
+        ax.text(100 * mirrored + 2.5, k + 0.17, f"{100 * mirrored:.1f}", va="center_baseline", bbox=BACK)
+    ax.set_yticks([])
+    ax.set_ylim(len(rows_) - 0.5, -0.5)
+    ax.set_xlim(0, 104)
+    ax.set_xticks([0, 20, 40, 60, 80, 100])
+    bar_grid(ax, "x")
+    ax.set_xlabel("Top-1 accuracy on unseen signers (%)")
+    ax.set_title("(b) Test clips mirrored")
+    legend_below(ax, [(Patch(color=COLORS[SCRATCH]), Patch(color=COLORS[PROPOSED])), Patch(color=CONTRAST)],
+                 labels=["upper bar: clips as recorded", "lower bar: clips mirrored left to right"],
+                 handler_map={tuple: HandlerTuple(ndivide=None, pad=0.2)}, handlelength=1.6, handleheight=0.9)
+    footnote(fig, "Public benchmark AUTSL: 100 signs, four training signers, 33 unseen signers. A row marked + adds one change to the row above it.\n"
+             "MediaPipe and RTMW are pose estimators; WLASL and ASL Citizen are datasets of American Sign Language.")
     save(fig, out, "fig_fewsigner")
     std = {}
     for name in ("kp_s_hm_wlasl_aslc", "kp_transformer_rtmw_hm"):
@@ -710,21 +940,35 @@ def fig_signers(out):
             "auroc_min": float(min(r["auroc"] for r in rs)), "auroc_max": float(max(r["auroc"] for r in rs)),
             "known_accepted": float(np.mean([x["known_accepted"] for x in t])), "withheld_declined": float(np.mean([x["withheld_declined"] for x in t])),
             "training_clips": rs[0]["training_clips"], "test_signers": rs[0]["test_signers"]}
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.4))
-    for ax, key, ylabel, title in ((axes[0], "top1", "Top-1 accuracy on 30 unseen signers (%)", "(a) Recognition"),
-                                   (axes[1], "auroc", "AUROC, known against withheld signs", "(b) Declining signs outside the vocabulary")):
+    fig, axes = panels(1, 2, 3.75)
+    each = {"color": COLORS[PROPOSED], "marker": "o", "markersize": 3.4}          # the two series often coincide: an open square with the dot inside it shows both
+    shared = {"color": CONTRAST, "linestyle": (0, (4, 2)), "marker": "s", "markersize": 6, "markerfacecolor": "white", "markeredgecolor": CONTRAST, "markeredgewidth": 1.0}
+    for ax, key, ylabel, title in ((axes[0], "top1", "Top-1 accuracy on 30 unseen signers (%)", "(a) Recognising known signs"),
+                                   (axes[1], "auroc", "Area under the ROC curve", "(b) Telling known from withheld signs")):
         scale = 100 if key == "top1" else 1
         fixed = [(k, N["signer_count"][f"{k}x6"]) for k in (2, 3, 4, 6, 7) if f"{k}x6" in N["signer_count"]]
-        ax.plot([k for k, _ in fixed], [scale * v[key] for _, v in fixed], marker="o", markersize=4, color="#0b6e4f", label="6 clips per sign from each signer")
-        ax.fill_between([k for k, _ in fixed], [scale * v[key + "_min"] for _, v in fixed], [scale * v[key + "_max"] for _, v in fixed], color="#0b6e4f", alpha=0.15, linewidth=0)
+        band = ax.fill_between([k for k, _ in fixed], [scale * v[key + "_min"] for _, v in fixed], [scale * v[key + "_max"] for _, v in fixed],
+                               color=COLORS[PROPOSED], alpha=0.16, linewidth=0, label="lowest and highest of the\nchoices of signers")
+        ax.plot([k for k, _ in fixed], [scale * v[key] for _, v in fixed], zorder=2, **{**each, "marker": "none"})
         budget = [(k, N["signer_count"][f"{k}x{c}"]) for k, c in ((2, 6), (3, 4), (4, 3), (6, 2)) if f"{k}x{c}" in N["signer_count"]]
-        ax.plot([k for k, _ in budget], [scale * v[key] for _, v in budget], marker="s", markersize=4, linestyle="--", color="#d95f02", label="12 clips per sign in total")
+        ax.plot([k for k, _ in budget], [scale * v[key] for _, v in budget], zorder=3, **shared)
+        ax.plot([k for k, _ in fixed], [scale * v[key] for _, v in fixed], zorder=4, **{**each, "linestyle": "none"})
+        ax.grid(axis="y")
         ax.set_xlabel("Training signers")
         ax.set_ylabel(ylabel)
         ax.set_title(title)
         ax.set_xticks([2, 3, 4, 5, 6, 7])
-    axes[0].legend(frameon=False, loc="lower right")
-    fig.tight_layout(w_pad=1.2)
+        ax.set_xlim(1.7, 7.3)
+    axes[0].set_ylim(70, 90)
+    axes[0].set_yticks([70, 75, 80, 85, 90])
+    axes[0].legend(handles=[Line2D([], [], label="6 clips per sign from each signer", **each), band,
+                            Line2D([], [], label="12 clips per sign in total, shared\namong the signers", **shared)], loc="lower right", borderaxespad=0.8, **OPAQUE)
+    axes[1].set_ylim(0.5, 1.0)
+    axes[1].set_yticks([0.5, 0.75, 1.0], ["0.50\n(chance)", "0.75", "1.00"])
+    axes[1].text(0.97, 0.05, "Series as in (a).", transform=axes[1].transAxes, ha="right", va="bottom", color=MUTED, bbox=BACK)
+    note(axes[0], "Proposed model on the public benchmark AUTSL. Points:\nmean of seven choices of the training signers; all seven\n"
+         "can be chosen in one way only, so the band closes there.\nThe accuracy axis starts at 70%.")
+    note(axes[1], "Withheld signs: a tenth of the 100 signs, left out of\ntraining and to be declined when shown; they are told\nfrom known signs by the highest class probability.")
     save(fig, out, "fig_signers")
 
 
@@ -772,47 +1016,74 @@ def fig_openset(out):
         ok = z["known_logits"][:, :int(z["n_known"])].argmax(axis=1) == z["known_y"]
         signer_means.append(np.mean([ok[z["known_signer"] == s].mean() for s in np.unique(z["known_signer"])]))
     N["openset"]["known_top1_mean_over_signers"] = float(np.mean(signer_means))
-    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.45), gridspec_kw={"width_ratios": [1, 1.25, 1]})
+    draw_openset(out, grid, rocs, aurocs, N["openset"]["thresholds"], len(found))
+
+
+def draw_openset(out, grid, rocs, aurocs, t, n_runs):
+    energy = "log-sum of logits (energy)"
+    tint = {ro.SCORES[0]: COLORS[PROPOSED]}          # the score the recogniser uses; every other score is plain
+    fig, axes = panels(1, 3, 3.75, gridspec_kw={"width_ratios": [1.2, 0.8, 0.85]})
     ax = axes[0]
-    for s, color in (("highest probability", "#0b6e4f"), ("log-sum of logits (energy)", "#d95f02")):
-        r = np.array(rocs[s])
-        ax.plot(100 * grid, 100 * r.mean(axis=0), color=color, label="energy" if "energy" in s else "probability")
-        ax.fill_between(100 * grid, 100 * r.min(axis=0), 100 * r.max(axis=0), color=color, alpha=0.12, linewidth=0)
-    ax.plot([0, 100], [0, 100], color="#999999", linestyle="--", linewidth=0.8)
-    ax.set_xlabel("Withheld-sign clips accepted (%)")
-    ax.set_ylabel("Known-sign clips accepted (%)")
-    ax.set_title(f"(a) ROC over {len(found)} runs")
-    ax.legend(frameon=False, loc="lower right", bbox_to_anchor=(1.0, 0.05), handlelength=1.2)
-    ax = axes[1]
-    names = {"highest probability": "Highest probability", "highest logit": "Highest logit", "log-sum of logits (energy)": "Energy",
-             "cosine to nearest class centre": "Cosine to class centre", ro.SCORES[4]: "5th nearest training clip",
-             "Mahalanobis distance to nearest class": "Mahalanobis", "Mahalanobis, relative to the whole training set": "Relative Mahalanobis"}
-    means = [np.mean(aurocs[s]) for s in ro.SCORES]
-    ax.barh(range(len(ro.SCORES)), means, color=["#0b6e4f"] + ["#8fbf9f"] * 2 + ["#9ab3cc"] * 4, height=0.62)
-    ax.errorbar(means, range(len(ro.SCORES)), xerr=[[m_ - min(aurocs[s]) for m_, s in zip(means, ro.SCORES)], [max(aurocs[s]) - m_ for m_, s in zip(means, ro.SCORES)]],
-                fmt="none", color="k", linewidth=0.6, capsize=1.5)
-    for i, m_ in enumerate(means):
-        ax.text(0.905, i, f"{m_:.3f}", va="center", fontsize=6.9)
-    ax.set_yticks(range(len(ro.SCORES)), [names[s] for s in ro.SCORES], fontsize=6.9)
-    ax.invert_yaxis()
-    ax.set_xlim(0.75, 0.93)
-    ax.set_xlabel("AUROC")
-    ax.set_title("(b) Seven ways of scoring familiarity")
-    ax = axes[2]
-    t = N["openset"]["thresholds"]
-    shares = ("0.95", "0.9", "0.8")
-    x = np.arange(3)
-    ax.bar(x - 0.27, [100 * t[s]["known_accepted"] for s in shares], 0.27, color="#4c9f70", label="known signs accepted")
-    ax.bar(x, [100 * t[s]["accuracy_on_accepted"] for s in shares], 0.27, color="#0b6e4f", label="correct among accepted")
-    ax.bar(x + 0.27, [100 * t[s]["withheld_declined"] for s in shares], 0.27, color="#d95f02", label="withheld signs declined")
-    ax.set_xticks(x, ["95%", "90%", "80%"])
-    ax.set_xlabel("Share of training-signer clips\nthe threshold accepts")
-    ax.set_ylabel("%")
-    ax.set_ylim(0, 165)
+    ax.plot([0, 100], [0, 100], color=CHANCE, linestyle=(0, (4, 2)), linewidth=0.9, label="chance")
+    r = np.array(rocs[ro.SCORES[0]])
+    band = ax.fill_between(100 * grid, 100 * r.min(axis=0), 100 * r.max(axis=0), color=COLORS[PROPOSED], alpha=0.16, linewidth=0)
+    line, = ax.plot(100 * grid, 100 * r.mean(axis=0), color=COLORS[PROPOSED], clip_on=False)
+    dotted = {"color": INK, "linewidth": 1.0, "linestyle": (0, (1.5, 1.5))}          # energy gives nearly the same curve: dotted and on top, so that both show
+    ax.plot(100 * grid, 100 * np.array(rocs[energy]).mean(axis=0), clip_on=False, label="energy", **dotted)
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.set_box_aspect(1)
+    ax.set_anchor("N")
+    ax.set_xticks([0, 25, 50, 75, 100])
     ax.set_yticks([0, 25, 50, 75, 100])
-    ax.set_title("(c) Operating points")
-    ax.legend(frameon=False, loc="upper center", fontsize=6.6, ncol=1, borderaxespad=0.1)
-    fig.tight_layout(w_pad=0.8)
+    ax.grid(True)
+    ax.set_xlabel("Withheld signs accepted (%)")
+    ax.set_ylabel("Known signs accepted (%)")
+    ax.set_title("(a) ROC curves")
+    handles = ax.get_legend_handles_labels()[0]
+    legend_below(ax, [(band, line), handles[1], handles[0]], labels=["highest probability", "energy", "chance"], handler_map={tuple: HandlerTuple(ndivide=1)})
+    note(ax, f"Lines: mean of {n_runs} runs.\nBand: lowest and highest run\nof the highest probability.", -72)
+    ax = axes[1]
+    names = {"highest probability": "Highest probability\n(used by the recogniser)", "highest logit": "Highest logit", "log-sum of logits (energy)": "Energy\n(log-sum of logits)",
+             "cosine to nearest class centre": "Cosine to nearest\nclass centre", ro.SCORES[4]: "Distance to 5th nearest\ntraining clip",
+             "Mahalanobis distance to nearest class": "Mahalanobis distance\nto nearest class",
+             "Mahalanobis, relative to the whole training set": "Mahalanobis, relative to\nthe whole training set"}
+    means = [np.mean(aurocs[s]) for s in ro.SCORES]
+    ax.barh(range(len(ro.SCORES)), [m_ - 0.5 for m_ in means], left=0.5, color=[tint.get(s, PLAIN) for s in ro.SCORES], height=0.62, zorder=2)
+    ax.errorbar(means, range(len(ro.SCORES)), xerr=[[m_ - min(aurocs[s]) for m_, s in zip(means, ro.SCORES)], [max(aurocs[s]) - m_ for m_, s in zip(means, ro.SCORES)]],
+                fmt="none", color=INK, linewidth=0.8, capsize=2, capthick=0.8, zorder=3)
+    for i, (m_, s) in enumerate(zip(means, ro.SCORES)):
+        ax.text(max(aurocs[s]) + 0.022, i, f"{m_:.3f}", va="center_baseline", bbox=BACK)
+    ax.set_yticks(range(len(ro.SCORES)), [names[s] for s in ro.SCORES])
+    ax.invert_yaxis()
+    ax.set_xlim(0.5, 1.07)
+    ax.set_xticks([0.5, 0.75, 1.0], ["0.50\n(chance)", "0.75", "1.00"])
+    ax.spines["bottom"].set_bounds(0.5, 1.0)
+    bar_grid(ax, "x")
+    ax.set_xlabel("Area under the ROC curve", loc="right")
+    ax.set_title("(b) Seven familiarity scores")
+    note(ax, f"Bars: mean of {n_runs} runs.\nWhiskers: lowest and highest run.", -44)
+    ax = axes[2]
+    shares = ("0.95", "0.9", "0.8")
+    y = np.arange(3)
+    for k, (key, color, label) in enumerate((("known_accepted", PLAIN, "known signs accepted"), ("accuracy_on_accepted", COLORS[PROPOSED], "correct among the accepted"),
+                                             ("withheld_declined", CONTRAST, "withheld signs declined"))):
+        values = [100 * t[s][key] for s in shares]
+        ax.barh(y + (k - 1) * 0.27, values, 0.24, color=color, label=label, zorder=2)
+        for y_, v in zip(y, values):
+            ax.text(v + 2.5, y_ + (k - 1) * 0.27, f"{v:.0f}", va="center_baseline", bbox=BACK)
+    ax.set_yticks(y, ["95%", "90%", "80%"])
+    ax.invert_yaxis()
+    bar_grid(ax, "x")
+    ax.set_ylabel("Share of the training signers' clips\nthat the threshold accepts")
+    ax.set_xlabel("Clips (%)")
+    ax.set_xlim(0, 118)
+    ax.set_xticks([0, 25, 50, 75, 100])
+    ax.spines["bottom"].set_bounds(0, 100)
+    ax.set_title("(c) Three thresholds")
+    legend_below(ax, None, handlelength=1.0, handleheight=0.9)
+    footnote(fig, "Public benchmark AUTSL: 90 signs are trained from four signers and 10 are withheld; all clips scored are of unseen signers.\n"
+             "The thresholds of (c) are on the highest probability and are set on the clips of the training signers.")
     save(fig, out, "fig_openset")
 
 
