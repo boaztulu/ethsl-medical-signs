@@ -148,7 +148,7 @@ def fig_shortcuts(out, runs, numbers, submitted, nohands_name="r1_kpt_scr_mh_noh
             ("Recording properties\nthat the sign does not set", rec.get("backdrop, camera placement and body visibility"), mpf.CONTRAST, ""),
             ("Head and shoulders only", probes.get("head_and_shoulders_only"), mpf.CONTRAST, "v"),
             ("Face crop only", probes.get("face_crop_only"), mpf.CONTRAST, "v"),
-            ("Keypoints without hands", (cfg.get(nohands_name) or {}).get("top1", {}).get("mean"), mpf.PLAIN, ""),
+            ("Keypoints without hands", (cfg.get(nohands_name) or {}).get("top1", {}).get("mean"), mpf.CONTRAST, ""),
             ("Keypoint transformer,\nfrom scratch", (cfg.get("r1_kpt_scr_mh") or {}).get("top1", {}).get("mean"), COLOR["r1_kpt_scr_mh"], ""),
             ("Keypoint transformer,\npretrained", (cfg.get("r1_kpt_pre_mh") or {}).get("top1", {}).get("mean"), COLOR["r1_kpt_pre_mh"], "")]
     bars = [b for b in bars if b[1] is not None]
@@ -181,7 +181,7 @@ def fig_shortcuts(out, runs, numbers, submitted, nohands_name="r1_kpt_scr_mh_noh
     ax.set_xlim(60, 101)
     ax.grid(axis="x")
     ax.tick_params(axis="y", length=0)
-    ax.set_xlabel("Top-1 accuracy on held-out signers (%)")
+    ax.set_xlabel("Top-1 accuracy (%)")
     ax.set_title("(b) By what the recording suggests")
     if order:
         s = cfg[order[0]]["shortcut_strata_all"]

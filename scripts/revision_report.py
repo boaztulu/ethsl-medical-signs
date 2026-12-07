@@ -219,9 +219,18 @@ def openset(run, classes):
         if "extra" in d:
             res["unknown_clips"] += len(d["extra"])
             res["unknown_by_class"].update(int(c) for c in d["extra_class_idx"])
+    # which known sign each unknown clip was answered with (all seeds), by the unknown sign
+    answers = collections.defaultdict(collections.Counter)
+    for per in run["seeds"].values():
+        for d in per.values():
+            if "extra" in d and len(d["extra"]):
+                for c, a in zip(d["extra_class_idx"], d["extra"].argmax(1)):
+                    answers[int(c)][int(a)] += 1
+    res["answers_to_unknown"] = {c: dict(v) for c, v in answers.items()}
     out = {"auroc_mean": float(np.mean(res["auroc"])) if res["auroc"] else float("nan"), "auroc_by_seed": res["auroc"],
            "energy_auroc_mean": float(np.mean(res["energy_auroc"])) if res["energy_auroc"] else float("nan"),
-           "unknown_clips": res["unknown_clips"], "unknown_by_class": dict(res["unknown_by_class"]), "operating_points": {}}
+           "unknown_clips": res["unknown_clips"], "unknown_by_class": dict(res["unknown_by_class"]),
+           "answers_to_unknown": res["answers_to_unknown"], "operating_points": {}}
     for a, v in res["by_accept"].items():
         if v["unknown_n"]:
             declined, total = int(np.sum(v["unknown_declined_n"])), int(np.sum(v["unknown_n"]))
