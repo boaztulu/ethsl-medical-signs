@@ -1,0 +1,15 @@
+# Ablation encoder: pretraining on WLASL, ASL Citizen and AUTSL exactly as for
+# pretrain_wlasl_aslc_autsl_kp_s_hm, with head and shoulders as movement but without mirrored
+# training clips. Corner (mirroring off, head movement on) of the pretraining x mirroring x
+# head-movement ablation on the Ethiopian data.
+# Not for experiments on AUTSL: this encoder has seen AUTSL's training signers.
+name: pretrain_wlasl_aslc_autsl_kp_s_h
+model: pose_transformer
+model_args: {dim: 192, depth: 4, heads: 4, dropout: 0.2, frames: 32}
+builder: kp_tokens
+builder_args: {t: 32, head_motion_only: true}
+source: rtmw
+lr: 1.0e-3
+weight_decay: 0.05
+batch_size: 64
+max_epochs: 60
