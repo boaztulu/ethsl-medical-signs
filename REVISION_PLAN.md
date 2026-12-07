@@ -96,4 +96,10 @@ References: `conv_bigru_as_described`, `conv_bigru_tuned`, `gonfa_gru_tuned`.
 
 ## Departures
 
-None so far.
+1. 2026-12-07, about 14:00 (no outcome changed, no choice made). The processor partitions of
+   the cluster were full, and 132 fold tasks of the transformer configurations had waited for
+   more than an hour without starting. The tasks that had not started were cancelled and
+   submitted again, unchanged, to graphics cards (the job script sets deterministic kernels);
+   the tasks that had started on processors were kept. The device is recorded in each job
+   log. The same applies to the final-stage and random-split runs of the keypoint
+   transformers and SPOTER. Every run had been registered before; none had been scored.
