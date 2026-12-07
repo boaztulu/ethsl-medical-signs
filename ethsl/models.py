@@ -108,6 +108,302 @@ class PoseTransformer(nn.Module):
         return self.head(self.norm(self.encoder(x)[:, 0]))
 
 
+# ----------------------------------------------------------------------------------------------
+# Models of the like-for-like comparison. Every one of them reads the same tensor, the (B, T, 233)
+# keypoint features of keypoints.tokens for RTMW, so inputs and augmentation are identical and
+# only the network differs. The layout of the 233 values per frame:
+#   body 11 points x 2 | left hand 21 x 2 | right hand 21 x 2 | left hand shape 21 x 2 |
+#   right hand shape 21 x 2 | mouth 20 x 2 | found flags of left hand, right hand, mouth (3)
+# ----------------------------------------------------------------------------------------------
+TOKEN_POINTS = 115            # 11 + 4 * 21 + 20 points with two coordinates each
+TOKEN_DIM_RTMW = 2 * TOKEN_POINTS + 3
+_PART_SIZES = (11, 21, 21, 21, 21, 20)          # body, lh, rh, lh shape, rh shape, mouth
+_PART_FLAG = (None, 0, 1, 0, 1, 2)              # which found flag belongs to each part (body: always shown)
+
+
+def _check_tokens(x):
+    if x.shape[-1] != TOKEN_DIM_RTMW:
+        raise ValueError(f"expected {TOKEN_DIM_RTMW} keypoint values per frame (RTMW tokens), got {x.shape[-1]}")
+
+
+def token_points(x):
+    """(B, T, 233) -> (B, T, 115, 3): every point of the features as (x, y, found)."""
+    _check_tokens(x)
+    b, t, _ = x.shape
+    pts = x[..., : 2 * TOKEN_POINTS].reshape(b, t, TOKEN_POINTS, 2)
+    flags = x[..., 2 * TOKEN_POINTS:]
+    found = [torch.ones_like(flags[..., :1]).expand(b, t, n) if f is None else flags[..., f:f + 1].expand(b, t, n)
+             for n, f in zip(_PART_SIZES, _PART_FLAG)]
+    return torch.cat([pts, torch.cat(found, dim=-1)[..., None]], dim=-1)
+
+
+GRAPH_NODES = 73              # body 11, left hand 21, right hand 21, mouth 20
+
+
+def token_graph(x):
+    """(B, T, 233) -> (B, 5, T, 73): the same values as a skeleton graph. Channels: position
+    (x, y) in the body frame, wrist-relative hand shape (x, y; zero on body and mouth nodes),
+    and whether the part was found."""
+    p = token_points(x)                                       # (B, T, 115, 3)
+    body, lh, rh, lhs, rhs, mouth = torch.split(p, _PART_SIZES, dim=2)
+    pos = torch.cat([body, lh, rh, mouth], dim=2)             # (B, T, 73, 3): x, y, found
+    shape = torch.cat([torch.zeros_like(body[..., :2]), lhs[..., :2], rhs[..., :2], torch.zeros_like(mouth[..., :2])], dim=2)
+    g = torch.cat([pos[..., :2], shape, pos[..., 2:]], dim=-1)  # (B, T, 73, 5)
+    return g.permute(0, 3, 1, 2).contiguous()
+
+
+def skeleton_edges():
+    """Undirected edges of the 73-node skeleton (body in COCO order, hands in the 21-point
+    layout, mouth as the outer and inner lip contours of the 68-point face)."""
+    lh, rh, mo = 11, 32, 53
+    body = [(0, 1), (0, 2), (1, 3), (2, 4), (0, 5), (0, 6), (5, 6), (5, 7), (7, 9), (6, 8), (8, 10)]
+    fingers = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (0, 9), (9, 10), (10, 11), (11, 12),
+               (0, 13), (13, 14), (14, 15), (15, 16), (0, 17), (17, 18), (18, 19), (19, 20)]
+    hands = [(lh + a, lh + b) for a, b in fingers] + [(rh + a, rh + b) for a, b in fingers] + [(9, lh), (10, rh)]
+    outer = [(mo + i, mo + (i + 1) % 12) for i in range(12)]
+    inner = [(mo + 12 + i, mo + 12 + (i + 1) % 8) for i in range(8)]
+    mouth = outer + inner + [(mo + 0, mo + 12), (mo + 6, mo + 16), (0, mo + 3)]
+    return body + hands + mouth
+
+
+def spatial_adjacency(num_nodes=GRAPH_NODES, edges=None, root=0):
+    """(3, V, V) adjacency of the spatial partition used by ST-GCN and SL-GCN: the node itself,
+    neighbours closer to the root (the nose) and neighbours farther from it, each normalised so
+    that the weights arriving at a node sum to one. Column w holds the weights into node w."""
+    edges = edges if edges is not None else skeleton_edges()
+    nbr = {i: set() for i in range(num_nodes)}
+    for a, b in edges:
+        nbr[a].add(b)
+        nbr[b].add(a)
+    depth, frontier = {root: 0}, [root]
+    while frontier:
+        nxt = []
+        for a in frontier:
+            for b in nbr[a]:
+                if b not in depth:
+                    depth[b] = depth[a] + 1
+                    nxt.append(b)
+        frontier = nxt
+    if len(depth) != num_nodes:
+        raise ValueError("the skeleton graph is not connected")
+    inward, outward = torch.zeros(num_nodes, num_nodes), torch.zeros(num_nodes, num_nodes)
+    for a, b in edges:
+        for src, dst in ((a, b), (b, a)):
+            # a message from src arrives at dst; it comes from closer to the root if src is shallower
+            (inward if depth[src] < depth[dst] else outward)[src, dst] = 1.0
+            if depth[src] == depth[dst]:
+                inward[src, dst] = outward[src, dst] = 1.0
+
+    def norm(a):
+        return a / a.sum(dim=0, keepdim=True).clamp(min=1.0)
+
+    return torch.stack([torch.eye(num_nodes), norm(inward), norm(outward)])
+
+
+class DecoupledGraphConv(nn.Module):
+    """Spatial graph convolution of SL-GCN (Jiang et al., 2021): one learnable adjacency per
+    subset and channel group, initialised from the skeleton and normalised per column."""
+
+    def __init__(self, cin, cout, adjacency, groups=8):
+        super().__init__()
+        k, v, _ = adjacency.shape
+        self.k, self.cout, self.groups = k, cout, groups
+        self.adj = nn.Parameter(adjacency[:, None].repeat(1, groups, 1, 1).clone())   # (K, groups, V, V)
+        self.weight = nn.Parameter(torch.empty(cin, cout * k))
+        nn.init.normal_(self.weight, 0, math.sqrt(0.5 / (cout * k)))
+        self.bias = nn.Parameter(torch.zeros(1, cout * k, 1, 1))
+        self.bn0 = nn.BatchNorm2d(cout * k)
+        self.bn = nn.BatchNorm2d(cout)
+        nn.init.constant_(self.bn.weight, 1e-6)
+        self.down = nn.Identity() if cin == cout else nn.Sequential(nn.Conv2d(cin, cout, 1), nn.BatchNorm2d(cout))
+
+    def forward(self, x):                                  # (N, C, T, V)
+        a = self.adj.repeat(1, self.cout // self.groups, 1, 1)
+        a = a / (a.sum(dim=2, keepdim=True) + 1e-3)
+        y = self.bn0(torch.einsum("nctv,cd->ndtv", x, self.weight) + self.bias)
+        n, kc, t, v = y.shape
+        y = torch.einsum("nkctv,kcvw->nctw", y.view(n, self.k, kc // self.k, t, v), a)
+        return torch.relu(self.bn(y) + self.down(x))
+
+
+class STCAttention(nn.Module):
+    """Spatial, temporal and channel attention of SL-GCN, each added as a residual reweighting."""
+
+    def __init__(self, channels, num_nodes):
+        super().__init__()
+        ker = num_nodes if num_nodes % 2 else num_nodes - 1
+        self.sa = nn.Conv1d(channels, 1, ker, padding=(ker - 1) // 2)
+        self.ta = nn.Conv1d(channels, 1, 9, padding=4)
+        self.fc1 = nn.Linear(channels, channels // 2)
+        self.fc2 = nn.Linear(channels // 2, channels)
+        nn.init.xavier_normal_(self.sa.weight)
+        nn.init.zeros_(self.sa.bias)
+        for m in (self.ta, self.fc2):
+            nn.init.zeros_(m.weight)
+            nn.init.zeros_(m.bias)
+        nn.init.kaiming_normal_(self.fc1.weight)
+        nn.init.zeros_(self.fc1.bias)
+
+    def forward(self, y):                                  # (N, C, T, V)
+        y = y * torch.sigmoid(self.sa(y.mean(-2))).unsqueeze(-2) + y
+        y = y * torch.sigmoid(self.ta(y.mean(-1))).unsqueeze(-1) + y
+        c = torch.sigmoid(self.fc2(torch.relu(self.fc1(y.mean(-1).mean(-1)))))
+        return y * c[..., None, None] + y
+
+
+class GCNUnit(nn.Module):
+    def __init__(self, cin, cout, adjacency, stride=1, residual=True, groups=8):
+        super().__init__()
+        self.gcn = DecoupledGraphConv(cin, cout, adjacency, groups)
+        self.att = STCAttention(cout, adjacency.shape[-1])
+        self.tcn = nn.Sequential(nn.Conv2d(cout, cout, (9, 1), padding=(4, 0), stride=(stride, 1)), nn.BatchNorm2d(cout))
+        if not residual:
+            self.res = None
+        elif cin == cout and stride == 1:
+            self.res = nn.Identity()
+        else:
+            self.res = nn.Sequential(nn.Conv2d(cin, cout, 1, stride=(stride, 1)), nn.BatchNorm2d(cout))
+
+    def forward(self, x):
+        y = self.tcn(self.att(self.gcn(x)))
+        return torch.relu(y if self.res is None else y + self.res(x))
+
+
+class SLGCN(nn.Module):
+    """Joint stream of SL-GCN (Jiang et al., 2021) on the 73-node skeleton of the keypoint features:
+    ten units of decoupled graph convolution, spatial-temporal-channel attention and temporal
+    convolution (64, 64, 64, 64, 128, 128, 128, 256, 256, 256 channels; stride 2 at the fifth and
+    eighth unit), input batch normalisation, global average pooling and a linear classifier.
+    DropGraph is replaced by dropout before the classifier."""
+
+    WIDTHS = (64, 64, 64, 64, 128, 128, 128, 256, 256, 256)
+
+    def __init__(self, num_classes, input_dim=TOKEN_DIM_RTMW, in_channels=5, dropout=0.2, groups=8, frames=32):
+        super().__init__()
+        if input_dim != TOKEN_DIM_RTMW:
+            raise ValueError("SLGCN reads RTMW keypoint features")
+        adjacency = spatial_adjacency()
+        self.data_bn = nn.BatchNorm1d(in_channels * GRAPH_NODES)
+        units, cin = [], in_channels
+        for i, cout in enumerate(self.WIDTHS):
+            units.append(GCNUnit(cin, cout, adjacency, stride=2 if i in (4, 7) else 1, residual=i > 0, groups=groups))
+            cin = cout
+        self.units = nn.Sequential(*units)
+        self.drop = nn.Dropout(dropout)
+        self.head = nn.Linear(cin, num_classes)
+
+    def forward(self, x):                                  # (B, T, 233)
+        g = token_graph(x)                                 # (B, C, T, V)
+        n, c, t, v = g.shape
+        g = self.data_bn(g.permute(0, 3, 1, 2).reshape(n, v * c, t)).view(n, v, c, t).permute(0, 2, 3, 1)
+        return self.head(self.drop(self.units(g).mean(dim=(2, 3))))
+
+
+class SPOTERDecoderLayer(nn.TransformerDecoderLayer):
+    """SPOTER's decoder layer (Bohacek and Hruz, 2022): the standard post-norm layer with its
+    self-attention removed, written as in the authors' implementation."""
+
+    def __init__(self, d_model, nhead, dim_feedforward, dropout):
+        super().__init__(d_model, nhead, dim_feedforward, dropout, activation="relu", batch_first=True)
+        del self.self_attn
+
+    def forward(self, tgt, memory):
+        tgt = self.norm1(tgt + self.dropout1(tgt))
+        tgt = self.norm2(tgt + self.dropout2(self.multihead_attn(tgt, memory, memory, need_weights=False)[0]))
+        return self.norm3(tgt + self.dropout3(self.linear2(self.dropout(self.activation(self.linear1(tgt))))))
+
+
+class SPOTER(nn.Module):
+    """SPOTER (Bohacek and Hruz, 2022): a transformer encoder over the frames and a decoder whose
+    single learned class query reads them; 6 + 6 layers, 9 heads, width 108, feed-forward 2,048,
+    dropout 0.1. As in the authors' code, one learned vector is added to every frame as its
+    position code. The original reads 54 keypoints (108 values) per frame directly; here a linear
+    layer maps the 233 values of the shared keypoint features to the width of 108."""
+
+    def __init__(self, num_classes, input_dim=TOKEN_DIM_RTMW, dim=108, heads=9, enc_layers=6, dec_layers=6, ff=2048,
+                 dropout=0.1, frames=32):
+        super().__init__()
+        self.embed = nn.Linear(input_dim, dim)
+        self.pos = nn.Parameter(torch.rand(1, 1, dim))
+        self.class_query = nn.Parameter(torch.rand(1, 1, dim))
+        enc = nn.TransformerEncoderLayer(dim, heads, ff, dropout, activation="relu", batch_first=True)
+        self.encoder = nn.TransformerEncoder(enc, enc_layers, norm=nn.LayerNorm(dim), enable_nested_tensor=False)
+        # the decoder stack of nn.Transformer, run as a plain loop (its fast path expects self-attention)
+        self.decoder = nn.ModuleList(SPOTERDecoderLayer(dim, heads, ff, dropout) for _ in range(dec_layers))
+        self.decoder_norm = nn.LayerNorm(dim)
+        self.head = nn.Linear(dim, num_classes)
+
+    def forward(self, x):                                  # (B, T, 233)
+        memory = self.encoder(self.embed(x) + self.pos)
+        h = self.class_query.expand(len(x), -1, -1)
+        for layer in self.decoder:
+            h = layer(h, memory)
+        return self.head(self.decoder_norm(h)[:, 0])
+
+
+class TokenConvBiGRU(ConvBiGRUBaseline):
+    """The Conv2D + BiGRU network unchanged, reading the shared keypoint features as an array of
+    115 points x (x, y, found) instead of 150 raw MediaPipe landmarks x (x, y, z)."""
+
+    def __init__(self, num_classes, input_dim=TOKEN_DIM_RTMW, frames=32):
+        super().__init__(num_classes, frames=frames, landmarks=TOKEN_POINTS)
+
+    def forward(self, x):                                  # (B, T, 233)
+        return super().forward(token_points(x))
+
+
+class HybridMultiCue(nn.Module):
+    """Keypoint version of the hybrid design of Rajalakshmi et al. (IEEE Access 2023; ACM TALLIP
+    2023), whose networks read video frames: separate spatial cues (body, each hand with its
+    shape, mouth), each encoded by atrous (dilated) temporal convolutions; an attention over the
+    cues in every frame; a bottleneck trained as an autoencoder with GELU activation; an
+    attention-based bidirectional LSTM over time; and a linear classifier. The autoencoder's
+    reconstruction error, weighted by `recon_weight`, is added to the training loss (see
+    train.fit, `aux_loss`)."""
+
+    # (start, end) slices of the 233 values that form each cue
+    CUES = {"body": [(0, 22)], "left": [(22, 64), (106, 148), (230, 231)],
+            "right": [(64, 106), (148, 190), (231, 232)], "mouth": [(190, 230), (232, 233)]}
+
+    def __init__(self, num_classes, input_dim=TOKEN_DIM_RTMW, width=64, bottleneck=128, hidden=128, dropout=0.3,
+                 recon_weight=0.1, frames=32):
+        super().__init__()
+        if input_dim != TOKEN_DIM_RTMW:
+            raise ValueError("HybridMultiCue reads RTMW keypoint features")
+        self.recon_weight = recon_weight
+        self.proj, self.atrous = nn.ModuleDict(), nn.ModuleDict()
+        for name, spans in self.CUES.items():
+            d = sum(b - a for a, b in spans)
+            self.proj[name] = nn.Sequential(nn.Linear(d, width), nn.GELU())
+            self.atrous[name] = nn.ModuleList(
+                nn.Sequential(nn.Conv1d(width, width, 3, padding=r, dilation=r), nn.BatchNorm1d(width), nn.GELU()) for r in (1, 2, 4))
+        self.cue_score = nn.Sequential(nn.Linear(width, width // 2), nn.Tanh(), nn.Linear(width // 2, 1))
+        fused = width * len(self.CUES)
+        self.encode = nn.Sequential(nn.Linear(fused, bottleneck), nn.GELU())
+        self.decode = nn.Linear(bottleneck, fused)
+        self.lstm = nn.LSTM(bottleneck, hidden, num_layers=2, batch_first=True, bidirectional=True, dropout=dropout)
+        self.time_score = nn.Sequential(nn.Linear(2 * hidden, hidden), nn.Tanh(), nn.Linear(hidden, 1))
+        self.drop = nn.Dropout(dropout)
+        self.head = nn.Linear(2 * hidden, num_classes)
+        self.aux_loss = None
+
+    def forward(self, x):                                  # (B, T, 233)
+        cues = []
+        for name, spans in self.CUES.items():
+            h = self.proj[name](torch.cat([x[..., a:b] for a, b in spans], dim=-1)).transpose(1, 2)   # (B, W, T)
+            for block in self.atrous[name]:
+                h = h + block(h)
+            cues.append(h.transpose(1, 2))                                                          # (B, T, W)
+        c = torch.stack(cues, dim=2)                                                                # (B, T, cues, W)
+        weight = torch.softmax(self.cue_score(c).squeeze(-1), dim=-1) * len(cues)                   # (B, T, cues)
+        z = (c * weight[..., None]).flatten(2)                                                      # (B, T, cues * W)
+        code = self.encode(z)
+        self.aux_loss = self.recon_weight * torch.mean((self.decode(code) - z.detach()) ** 2) if self.training else None
+        h, _ = self.lstm(code)                                                                      # (B, T, 2H)
+        a = torch.softmax(self.time_score(h).squeeze(-1), dim=1)                                    # (B, T)
+        return self.head(self.drop((h * a[..., None]).sum(dim=1)))
+
+
 def load_pretrained(model, path):
     """Copy pretrained weights into `model`, leaving its classification head as initialised.
 
@@ -125,5 +421,9 @@ def load_pretrained(model, path):
     model.load_state_dict(state, strict=False)
 
 
+MODELS = {"conv_bigru": ConvBiGRUBaseline, "gonfa_gru": GonfaGRU, "pose_transformer": PoseTransformer,
+          "token_conv_bigru": TokenConvBiGRU, "spoter": SPOTER, "slgcn": SLGCN, "hybrid_multicue": HybridMultiCue}
+
+
 def build(name, num_classes, **kw):
-    return {"conv_bigru": ConvBiGRUBaseline, "gonfa_gru": GonfaGRU, "pose_transformer": PoseTransformer}[name](num_classes, **kw)
+    return MODELS[name](num_classes, **kw)

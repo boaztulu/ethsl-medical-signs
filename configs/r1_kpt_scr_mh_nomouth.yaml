@@ -1,0 +1,14 @@
+# Revision 1, ablation of the keypoint representation, made on the from-scratch keypoint
+# transformer with mirroring and head movement (r1_kpt_scr_mh.yaml); same procedure.
+# Without the mouth keypoints.
+name: r1_kpt_scr_mh_nomouth
+model: pose_transformer
+model_args: {dim: 192, depth: 4, heads: 4, dropout: 0.2, frames: 32}
+builder_args: {t: 32, flip: 0.5, head_motion_only: true, keep: [arms, hands]}
+builder: kp_tokens
+source: rtmw
+lr: 1.0e-3
+lr_grid: [1.0e-3, 3.0e-4, 1.0e-4]
+weight_decay: 0.05
+batch_size: 32
+max_epochs: 100

@@ -3,7 +3,7 @@
     python scripts/register_run.py --config configs/x.yaml --note "why this run is being confirmed" [--dataset-tag ..] [--min-clips ..]
 
 Do this once development on the inner folds is finished for the configuration, and before
-its --stage confirm run, with the same --dataset-tag and --min-clips. The registration
+its --stage confirm run, with the same --dataset-tag, --min-clips and --stage (confirm, or final for the probe signer). The registration
 covers this recipe, this version of the code and these exact clips and classes; if any of
 them changes the run has to be registered again. The note is kept with the registration.
 """
@@ -19,6 +19,6 @@ from ethsl import registry  # noqa: E402
 ap = arguments()
 ap.add_argument("--note", required=True)
 args = ap.parse_args()
-identity = setup(args)[-1]
+identity = setup(args)[5]
 registry.register(identity, args.note)
 print(f"registered {identity['name']} [{identity['id']}] on {identity['dataset']}, {len(identity['classes'])} classes")

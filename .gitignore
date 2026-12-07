@@ -5,6 +5,9 @@
 !*/
 !.gitignore
 !README.md
+!REVISION_PLAN.md
+!DEVELOPMENT_HISTORY.md
+!PROGRESS.md
 !LICENSE
 !conftest.py
 !configs/*.yaml

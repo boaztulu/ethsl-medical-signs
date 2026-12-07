@@ -85,13 +85,16 @@ def _hand_local(hand, found):
 HEAD_AND_SHOULDERS = [0, 1, 2, 3, 4, 5, 6]   # body points that take no part in signing
 
 
-def tokens(parts, rng=None, t=32, flip=0.0, mirror=False, keep=("arms", "hands", "mouth"), head_motion_only=False):
+def tokens(parts, rng=None, t=32, flip=0.0, mirror=False, keep=("arms", "hands", "mouth"), head_motion_only=False,
+           hand_shape=True):
     """(t, D) per-frame features. `rng` switches on the training phase jitter and augmentation.
 
     `keep` lists the signing parts left in the features; the head and shoulders are always
     there. With keep=() the model sees no arm, hand or mouth at all: what it still predicts
     from head and shoulder positions is recording set-up and posture, not signing, which
     makes it a probe for shortcuts (and the other subsets are ablations).
+    `hand_shape=False` zeroes the second, wrist-relative copy of each hand (an ablation of
+    the hand-shape description; the hand positions in the body frame stay).
     `head_motion_only` replaces the head and shoulder positions by their displacement from
     the clip's median position: head movement (nods, tilts) is kept, while the static
     geometry of head over shoulders, which changes with camera height and tilt and so with
@@ -142,9 +145,12 @@ def tokens(parts, rng=None, t=32, flip=0.0, mirror=False, keep=("arms", "hands",
         p["lh_found"], p["rh_found"] = np.zeros_like(p["lh_found"]), np.zeros_like(p["rh_found"])
     if "mouth" not in keep:
         p["mouth_found"] = np.zeros_like(p["mouth_found"])
+    shape_l, shape_r = _hand_local(lh, p["lh_found"]), _hand_local(rh, p["rh_found"])
+    if not hand_shape:
+        shape_l, shape_r = np.zeros_like(shape_l), np.zeros_like(shape_r)
     feats = [shown(body, p["body_found"]).reshape(t, -1),
              shown(lh, p["lh_found"]).reshape(t, -1), shown(rh, p["rh_found"]).reshape(t, -1),
-             _hand_local(lh, p["lh_found"]).reshape(t, -1), _hand_local(rh, p["rh_found"]).reshape(t, -1),
+             shape_l.reshape(t, -1), shape_r.reshape(t, -1),
              shown(mouth, p["mouth_found"]).reshape(t, -1),
              np.stack([p["lh_found"], p["rh_found"], p["mouth_found"]], axis=1)]
     return np.concatenate(feats, axis=1).astype(np.float32)

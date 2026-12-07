@@ -1,0 +1,19 @@
+# Revision 1, comparison on identical inputs: every model of this comparison reads the same RTMW
+# keypoint features (32 frames x 233 values) with the same augmentation (mirrored training clips,
+# head and shoulders as movement, rotation, scale, shift, noise, random frame phase) and the same
+# training procedure (AdamW, weight decay 0.05, 5 warm-up epochs and cosine decay over at most 100
+# epochs, label smoothing 0.1, batches of 32, gradient clipping), with the learning rate chosen
+# from lr_grid together with the epoch count on the inner folds of each outer fold.
+# Keypoint version of the hybrid design of Rajalakshmi et al. (2023): multi-cue atrous convolutions,
+# cue attention, an autoencoder bottleneck and an attention-based BiLSTM (models.HybridMultiCue).
+name: r1_hybrid_mh
+model: hybrid_multicue
+model_args: {width: 64, bottleneck: 128, hidden: 128, dropout: 0.3, recon_weight: 0.1, frames: 32}
+builder_args: {t: 32, flip: 0.5, head_motion_only: true}
+builder: kp_tokens
+source: rtmw
+lr: 1.0e-3
+lr_grid: [1.0e-3, 3.0e-4, 1.0e-4]
+weight_decay: 0.05
+batch_size: 32
+max_epochs: 100

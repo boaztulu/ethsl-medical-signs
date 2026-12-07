@@ -24,6 +24,9 @@ DEFAULTS = {
     # Outlier exposure: {"datasets": [...], "pool": N, "ratio": r}. The model gets one more
     # output, "not in the vocabulary", trained on signs from other datasets (see fit).
     "outliers": None,
+    # Learning rates tried in the inner folds (experiment.run_fold): the rate and the epoch count
+    # with the best smoothed mean inner-validation curve are refit. None: `lr` only.
+    "lr_grid": None,
 }
 
 
@@ -101,7 +104,7 @@ def predict_rows(model, cfg, rows, landmarks, seed=0, device=None, **builder_arg
 
 def fit(cfg, train_rows, eval_rows, landmarks, label_map, seed, epochs=None, device=None,
         probe_signers=(), signer_disjoint=True, track=True, return_model=False, mirrored_eval=False,
-        outliers=None):
+        outliers=None, extra_rows=None):
     """Train on `train_rows`; score `eval_rows` after every epoch (only at the end if not `track`).
 
     Returns a dict with
@@ -123,17 +126,32 @@ def fit(cfg, train_rows, eval_rows, landmarks, label_map, seed, epochs=None, dev
     The model then has one extra output trained to fire on them. "logits" stays restricted to
     the vocabulary, so accuracy is computed as usual, and "unknown_logit" holds the extra
     output for each eval clip; "epoch_logits" keeps all outputs.
+    `extra_rows` are further clips scored by the final model only, whose classes need not be
+    in `label_map` (clips of signs outside the vocabulary, for the open-set test); their
+    logits are returned as "extra_logits". They must not share a signer with the training rows.
+    A model that sets `aux_loss` in its forward pass during training (an auxiliary objective,
+    already weighted) has it added to the classification loss.
     """
     cfg = resolve(cfg)
     if signer_disjoint:
         folds.check_disjoint(train_rows, eval_rows, probe_signers)
     else:
         folds.check_clips_disjoint(train_rows, eval_rows, probe_signers)
+    if extra_rows:
+        folds.check_disjoint(train_rows, extra_rows, probe_signers)
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     epochs = epochs or cfg["max_epochs"]
     torch.manual_seed(seed)
     np.random.seed(seed)
     torch.backends.cudnn.deterministic, torch.backends.cudnn.benchmark = True, False
+    if device == "cuda":
+        # Repeatable GPU runs need deterministic kernels (and CUBLAS_WORKSPACE_CONFIG set by the job script).
+        # The fused attention kernels have no deterministic backward pass, so attention uses the plain one.
+        torch.use_deterministic_algorithms(True, warn_only=True)
+        torch.backends.cuda.enable_flash_sdp(False)
+        torch.backends.cuda.enable_mem_efficient_sdp(False)
+        if hasattr(torch.backends.cuda, "enable_cudnn_sdp"):
+            torch.backends.cuda.enable_cudnn_sdp(False)
 
     num_classes = len(set(label_map.values()))
     model = models.build(cfg["model"], num_classes + (outliers is not None), **cfg["model_args"])
@@ -183,6 +201,8 @@ def fit(cfg, train_rows, eval_rows, landmarks, label_map, seed, epochs=None, dev
         for x, y in train_loader:
             opt.zero_grad(set_to_none=True)
             loss = loss_fn(model(x.to(device)), y.to(device))
+            if getattr(model, "aux_loss", None) is not None:
+                loss = loss + model.aux_loss
             loss.backward()
             if cfg["grad_clip"]:
                 nn.utils.clip_grad_norm_(model.parameters(), cfg["grad_clip"])
@@ -203,17 +223,40 @@ def fit(cfg, train_rows, eval_rows, landmarks, label_map, seed, epochs=None, dev
     if mirrored_eval:
         out["logits_mirrored"] = predict(model, _loader(eval_rows, landmarks, cfg, label_map, False, seed, mirror=True),
                                          device)[:, :num_classes]
+    if extra_rows:
+        no_labels = {r["class_idx"]: 0 for r in extra_rows}
+        out["extra_logits"] = predict(model, _loader(extra_rows, landmarks, cfg, no_labels, False, seed), device)[:, :num_classes]
+        if mirrored_eval:
+            out["extra_logits_mirrored"] = predict(model, _loader(extra_rows, landmarks, cfg, no_labels, False, seed, mirror=True),
+                                                   device)[:, :num_classes]
     if return_model:
         out["model"] = model
     return out
 
 
-def select_epochs(curves, smooth=5):
-    """Epoch count that maximises the mean inner-validation curve (moving average of
-    `smooth` epochs, so one lucky epoch on one validation signer does not decide)."""
+def smoothed_curve(curves, smooth=5):
+    """Mean inner-validation curve, as a moving average of `smooth` epochs (so one lucky epoch
+    on one validation signer does not decide)."""
     mean = np.mean(np.stack(curves), axis=0)
     if len(mean) >= smooth:
         pad = smooth // 2
         padded = np.concatenate([np.full(pad, mean[0]), mean, np.full(pad, mean[-1])])
         mean = np.convolve(padded, np.ones(smooth) / smooth, mode="valid")
-    return int(np.argmax(mean)) + 1
+    return mean
+
+
+def select_epochs(curves, smooth=5):
+    """Epoch count that maximises the smoothed mean inner-validation curve."""
+    return int(np.argmax(smoothed_curve(curves, smooth))) + 1
+
+
+def select_lr_and_epochs(curves_by_lr, smooth=5):
+    """(index into the grid, epoch count) with the highest smoothed mean inner-validation
+    accuracy over all learning rates of the grid; ties go to the earlier entry of the grid."""
+    best = None
+    for i, curves in enumerate(curves_by_lr):
+        s = smoothed_curve(curves, smooth)
+        e = int(np.argmax(s))
+        if best is None or s[e] > best[2]:
+            best = (i, e + 1, s[e])
+    return best[0], best[1]

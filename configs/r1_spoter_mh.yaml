@@ -1,0 +1,18 @@
+# Revision 1, comparison on identical inputs: every model of this comparison reads the same RTMW
+# keypoint features (32 frames x 233 values) with the same augmentation (mirrored training clips,
+# head and shoulders as movement, rotation, scale, shift, noise, random frame phase) and the same
+# training procedure (AdamW, weight decay 0.05, 5 warm-up epochs and cosine decay over at most 100
+# epochs, label smoothing 0.1, batches of 32, gradient clipping), with the learning rate chosen
+# from lr_grid together with the epoch count on the inner folds of each outer fold.
+# SPOTER (Bohacek and Hruz, 2022), re-implemented (models.SPOTER).
+name: r1_spoter_mh
+model: spoter
+model_args: {dim: 108, heads: 9, enc_layers: 6, dec_layers: 6, ff: 2048, dropout: 0.1, frames: 32}
+builder_args: {t: 32, flip: 0.5, head_motion_only: true}
+builder: kp_tokens
+source: rtmw
+lr: 1.0e-3
+lr_grid: [1.0e-3, 3.0e-4, 1.0e-4]
+weight_decay: 0.05
+batch_size: 32
+max_epochs: 100

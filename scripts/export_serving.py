@@ -48,7 +48,7 @@ def main():
     ap.add_argument("--outer", type=int, nargs="*", help="restrict to these held-out signers")
     ap.add_argument("--force", action="store_true", help="train again and replace folds that were already exported")
     args = ap.parse_args()
-    spec, cfg, rows, label_map, landmarks, identity = setup(args)
+    spec, cfg, rows, label_map, landmarks, identity, _ = setup(args)
     ref = reference_run(cfg["name"], identity["dataset"], args.dataset_tag, args.seed)
     ref_identity = json.loads((ref / "identity.json").read_text())
     if ref_identity["classes"] != identity["classes"] or ref_identity["clips"] != identity["clips"]:
