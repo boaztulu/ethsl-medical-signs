@@ -1,10 +1,24 @@
 # Ethiopian medical sign language recognition
 
 Code for a study on recognising isolated Ethiopian Sign Language (EthSL) signs used in
-medical consultations, evaluated on signers the model has never seen.
+medical consultations, evaluated on signers the model has never seen, for the article
+"Keypoint-based recognition of Ethiopian Sign Language medical signs evaluated on held-out
+signers" (Jimma University).
 
 This repository contains code only. Video data, annotations, extracted features, results
-and model weights are not part of it, and the dataset is not public.
+and model weights are not part of it, and the dataset is not public: the signers consented
+to the use of the recordings for research and to the publication of frames with covered
+faces only. Requests for the data for research can be made to the corresponding author.
+
+## The analysis of the article
+
+Every result of the revised article comes from the code at tag `r1-frozen`, run with the
+configurations `configs/r1_*.yaml` (the comparison of seven networks on identical inputs, the
+ablations) and the reference recipes `configs/conv_bigru_*.yaml` and `configs/gonfa_gru_tuned.yaml`.
+The analysis plan, `REVISION_PLAN.md`, was committed together with that code before any of its
+results was computed; its last section lists the one departure from it. The history of the
+changes is in `DEVELOPMENT_HISTORY.md`. Tables and figures are written from the stored
+predictions by `scripts/revision_report.py` and `scripts/make_revision_figures.py`.
 
 ## Layout
 
@@ -190,4 +204,5 @@ are obtained by the user under their own licences, several of which allow resear
 
 ## Licence
 
-No licence has been chosen for this code yet.
+MIT (see `LICENSE`). The public datasets and pretrained models named above keep their own
+licences.
