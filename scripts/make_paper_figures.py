@@ -53,8 +53,8 @@ N = {}          # every number the paper quotes
 
 # One design for all figures. A colour has one meaning throughout.
 WIDTH, NARROW, EDGE = 6.38, 4.6, 0.06          # inches: the text width of the manuscript (16.2 cm), so that nothing is scaled in print; the margin inside a figure
-TITLE, LABEL, SMALL, CELL = 9, 8, 7.5, 6.5          # points: panel titles, axis labels, everything else, numbers in matrix cells
-FONTS = ["Liberation Sans", "Arial", "Helvetica", "Nimbus Sans", "DejaVu Sans"]
+TITLE, LABEL, SMALL, CELL = 9.5, 9, 8, 8            # points: panel titles, axis labels, everything else, numbers in matrix cells (all at least 8)
+FONTS = ["Liberation Serif", "Times New Roman", "Nimbus Roman", "DejaVu Serif"]     # the serif of the manuscript (Times)
 COLORS = {PROPOSED: "#0B5D4B", SCRATCH: "#58A593", "conv_bigru_tuned": "#2C5F8A", "conv_bigru_as_described": "#8DB1D3", "gonfa_gru_tuned": "#8C9199"}
 CONTRAST = "#D9730D"               # the control in a comparison: random split, mirrored clips, inputs without the sign, withheld signs, a wrong answer
 INK, MUTED, GRID, CHANCE, PLAIN = "#1F2933", "#52606D", "#E4E7EB", "#9AA5B1", "#CBD2D9"     # PLAIN fills what has no role of its own
@@ -75,7 +75,7 @@ FACE_LINES = [(23, 39, False), (40, 44, False), (45, 49, False), (50, 53, False)
 
 def style():
     plt.rcParams.update({
-        "font.family": "sans-serif", "font.sans-serif": FONTS, "font.size": SMALL, "axes.titlesize": TITLE, "axes.titleweight": "bold",
+        "font.family": "serif", "font.serif": FONTS, "mathtext.fontset": "stix", "font.size": SMALL, "axes.titlesize": TITLE, "axes.titleweight": "bold",
         "axes.titlelocation": "left", "axes.titlepad": 9, "axes.labelsize": LABEL, "legend.fontsize": SMALL, "xtick.labelsize": SMALL,
         "ytick.labelsize": SMALL, "text.color": INK, "axes.labelcolor": INK, "axes.edgecolor": INK, "xtick.color": INK, "ytick.color": INK,
         "axes.spines.top": False, "axes.spines.right": False, "axes.linewidth": 0.6, "xtick.major.width": 0.6, "ytick.major.width": 0.6,
@@ -835,8 +835,8 @@ LADDER = [("conv_bigru_tuned", "Conv2D+BiGRU, tuned\n(MediaPipe landmarks)", COL
           ("kp_transformer_rtmw_flip", "+ mirrored clips in training", COLORS[SCRATCH]),
           ("kp_transformer_rtmw_hm", "+ head as movement", COLORS[SCRATCH]),
           ("kp_s_hm_wlasl", "+ pretraining on WLASL", COLORS[PROPOSED]),
-          ("kp_s_hm_wlasl_aslc", "+ pretraining on ASL Citizen\n(proposed)", COLORS[PROPOSED]),
-          ("kp_m_hm_wlasl_aslc", "Proposed, with a\nlarger encoder", COLORS[PROPOSED])]
+          ("kp_s_hm_wlasl_aslc", "+ pretraining on ASL Citizen\n(configuration kept)", COLORS[PROPOSED]),
+          ("kp_m_hm_wlasl_aslc", "same, with a\nlarger encoder", COLORS[PROPOSED])]
 
 
 def fig_fewsigner(out):
@@ -866,8 +866,8 @@ def fig_fewsigner(out):
         per_draw = np.array([np.mean([r["unseen"] for r in runs_[d].values()]) for d in sorted(runs_)])
         N["fewsigner"]["crop_transformer_dino"] = {"draws": len(per_draw), "unseen": float(per_draw.mean()), "min": float(per_draw.min()), "max": float(per_draw.max())}
     ax.set_yticks(range(len(labels)), labels)
-    for tick in ax.get_yticklabels():          # three rows have the colour of pretraining; the proposed one of them is set in bold
-        tick.set_fontweight("bold" if "(proposed)" in tick.get_text() else "normal")
+    for tick in ax.get_yticklabels():          # three rows have the colour of pretraining; the one kept is set in bold
+        tick.set_fontweight("bold" if "(configuration kept)" in tick.get_text() else "normal")
     ax.set_ylim(len(labels) - 0.5, -0.5)
     ax.set_xlim(0, 104)
     ax.set_xticks([0, 20, 40, 60, 80, 100])

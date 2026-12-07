@@ -92,10 +92,11 @@ def main():
     ap.add_argument("--signs", nargs="*", default=list(SIGNS), help="beginnings of the English names of the signs to show")
     ap.add_argument("--position", type=float, default=0.5, help="where in the clip the frame is taken (0 to 1)")
     args = ap.parse_args()
-    for name in ("Liberation Sans", "Arial", "Helvetica", "Nimbus Sans", "DejaVu Sans"):
+    for name in ("Liberation Serif", "Times New Roman", "Nimbus Roman", "DejaVu Serif"):   # the serif of the manuscript (Times)
         if any(f.name == name for f in matplotlib.font_manager.fontManager.ttflist):
             plt.rcParams["font.family"] = name
             break
+    plt.rcParams["pdf.fonttype"] = 42
     spec = datasets.ETHSL
     rows_all = manifest.load(spec.manifest)
     classes = folds.complete_classes(rows_all, spec.main_signers, 4)
@@ -127,22 +128,27 @@ def main():
         cy = min(max(cy, half), frame.shape[0] - half)
         view = (cx - half, cy - half, cx + half, cy + half)
         ax = axes[0, j]
-        ax.imshow(frame)
+        # only the visible part of the frame is embedded, at its full resolution
+        xa, xb = int(max(0, np.floor(view[0]))), int(min(frame.shape[1], np.ceil(view[2])))
+        ya, yb = int(max(0, np.floor(view[1]))), int(min(frame.shape[0], np.ceil(view[3])))
+        ax.imshow(frame[ya:yb, xa:xb], extent=(xa - 0.5, xb - 0.5, yb - 0.5, ya - 0.5), interpolation="none")
         ax.set_xlim(view[0], view[2])
         ax.set_ylim(view[3], view[1])
         ax.axis("off")
-        ax.set_title(name, fontsize=8.5, fontweight="bold", color=INK, pad=4)
+        ax.set_title(name, fontsize=9, fontweight="bold", color=INK, pad=4)
         draw_keypoints(axes[1, j], points, scores, view)
     for row, label in ((0, "Recording, face covered"), (1, "Keypoints given to the model")):
         box = axes[row, 0].get_position()
-        fig.text(0.012, (box.y0 + box.y1) / 2, label, rotation=90, va="center", ha="center", fontsize=7.5, color=SECONDARY)
-    fig.text(0.045, 0.012, "Hands in the drawings:", color=SECONDARY, fontsize=7.5, ha="left", va="bottom")
-    fig.text(0.215, 0.012, "signer's right hand", color=RIGHT, fontsize=7.5, ha="left", va="bottom")
-    fig.text(0.365, 0.012, "signer's left hand", color=LEFT, fontsize=7.5, ha="left", va="bottom")
+        fig.text(0.012, (box.y0 + box.y1) / 2, label, rotation=90, va="center", ha="center", fontsize=8, color=SECONDARY)
+    renderer = fig.canvas.get_renderer()
+    x = 0.045
+    for text, colour in (("Hands in the drawings:", SECONDARY), ("signer's right hand", RIGHT), ("signer's left hand", LEFT)):
+        t = fig.text(x, 0.012, text, color=colour, fontsize=8, ha="left", va="bottom")
+        x += t.get_window_extent(renderer=renderer).width / fig.bbox.width + 0.025    # the next entry starts after this one
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out / "fig_frames.jpg", dpi=300, pil_kwargs={"quality": 92})
-    print("wrote fig_frames.jpg; check by eye that every face is fully covered before using it")
+    fig.savefig(out / "fig_frames.pdf", dpi=400)
+    print("wrote fig_frames.pdf; check by eye that every face is fully covered before using it")
 
 
 if __name__ == "__main__":

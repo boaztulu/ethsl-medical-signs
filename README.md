@@ -2,8 +2,8 @@
 
 Code for a study on recognising isolated Ethiopian Sign Language (EthSL) signs used in
 medical consultations, evaluated on signers the model has never seen, for the article
-"Keypoint-based recognition of Ethiopian Sign Language medical signs evaluated on held-out
-signers" (Jimma University).
+"Towards Reliable Medical Sign Language Recognition in Low-Resource Settings: Signer
+Generalization, Cross-Lingual Transfer Learning, and Open-Set Evaluation" (Jimma University).
 
 This repository contains code only. Video data, annotations, extracted features, results
 and model weights are not part of it, and the dataset is not public: the signers consented
