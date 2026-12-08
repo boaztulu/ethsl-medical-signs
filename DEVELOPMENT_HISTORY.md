@@ -47,3 +47,32 @@ submitted manuscript. The manuscript was submitted to Informatics in Medicine Un
   first evaluation and submitted in one batch on 2026-12-07.
 - Remaining: three pretrained corners of the ablation wait for their encoders; revision
   report, figures, manuscript, public release.
+
+## 3. 2026-12-07, revision 1: results, figures and the public code (branch `dev`)
+
+- What changed:
+  - The revision batch (tag `r1`) was scored once: the seven networks on identical inputs, the
+    ablations, the sixth signer, the open-set test and the random split. Tables and numbers
+    come from `scripts/revision_report.py`, figures from `scripts/make_revision_figures.py`
+    (53cac4b, 3313b55). Departure 1 of the analysis plan (pending processor folds moved to
+    graphics cards) is recorded in `REVISION_PLAN.md`.
+  - MIT licence and a README for the public release (ad7864e, 61f7b67); the public copy of
+    the code carries the GitHub no-reply address in its history and has no data.
+  - Figures in the serif of the manuscript with all lettering at 8 pt or more, the frames
+    figure as a PDF at full resolution, the revised title in the README (1afaacb).
+  - Departure 2 (2b45bc7): the three pretrained corners of the ablation, whose encoders
+    finished pretraining after the batch, were registered under code fccb8c7014b4 before
+    their first evaluation and run on B200 graphics cards; their configurations are b0c07cc.
+- Why: the reviewers' requests (clean ablation, frozen and logged analysis, repeatability) and
+  the owner's requests (revised title, figures in the font of the paper, code public, data on
+  request).
+- Tests and checks: the 45 corner folds and the repeat of one fold per corner ran on
+  2026-12-07/08; all 19 repeated folds reproduce their stored logits exactly
+  (`scripts/compare_repeats.py`). The outer-test log has 603 entries (285 leave-one-signer-out
+  and 19 repeats in the revision).
+- Impact: averaged over mirroring and head movement, pretraining raised top-1 accuracy by
+  1.2 points (per-signer differences -6.4 to +9.1), AUROC for unknown signs 0.98 against 0.92,
+  accuracy on mirrored clips without mirrored training 91.2% against 39.4%, median epochs 35
+  against 83; mirroring -0.6 points on clips as recorded, head movement no effect above 0.5.
+- Remaining: the interpreter's and the clinician's answers on the labels; submission of the
+  revision by 2026-12-28.

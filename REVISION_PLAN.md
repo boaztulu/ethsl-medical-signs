@@ -103,3 +103,9 @@ References: `conv_bigru_as_described`, `conv_bigru_tuned`, `gonfa_gru_tuned`.
    the tasks that had started on processors were kept. The device is recorded in each job
    log. The same applies to the final-stage and random-split runs of the keypoint
    transformers and SPOTER. Every run had been registered before; none had been scored.
+2. 2026-12-07, about 17:50 (no outcome changed, no choice made). The three pretrained corners
+   of the ablation (`r1_kpt_pre_plain`, `r1_kpt_pre_m`, `r1_kpt_pre_h`) can only be registered
+   once their encoders have been pretrained, which finished after the main batch. They are
+   registered before any of their evaluations and run on graphics cards of one type (B200)
+   from the start, as the pending transformer folds were after departure 1, so that the
+   repeat of one fold of each corner runs on the same kind of device as the original.

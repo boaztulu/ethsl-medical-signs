@@ -1,0 +1,17 @@
+# Revision 1, pretraining x mirroring x head-movement ablation of the keypoint transformer on the
+# Ethiopian data; same procedure as the comparison on identical inputs (see r1_kpt_pre_mh.yaml).
+# Pretrained, no mirroring, head and shoulders as movement; the encoder was pretrained with the same representation
+# (configs/pretrain_wlasl_aslc_autsl_kp_s_h.yaml).
+name: r1_kpt_pre_h
+model: pose_transformer
+model_args: {dim: 192, depth: 4, heads: 4, dropout: 0.2, frames: 32}
+builder_args: {t: 32, head_motion_only: true}
+init_from: external/pretrained/pretrain_wlasl_aslc_autsl_kp_s_h-49072c344c.pt
+encoder_lr_scale: 0.3
+builder: kp_tokens
+source: rtmw
+lr: 1.0e-3
+lr_grid: [1.0e-3, 3.0e-4, 1.0e-4]
+weight_decay: 0.05
+batch_size: 32
+max_epochs: 100
